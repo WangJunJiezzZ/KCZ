@@ -45,14 +45,18 @@ public class Updater implements Download.Callback, UpdateListener {
         return Github.getApk(base, BuildConfig.FLAVOR_mode + "-" + BuildConfig.FLAVOR_abi);
     }
 
+    // 二次开发：不再用原版的「update」开关（原版点一次取消就永久不提示）。
+    // 开机自动检查：跳过用户取消过的那个版本；设置里手动检查：总是提示，并告知结果
+    private boolean manual;
+    private int code;
+
     public Updater force() {
         Notify.show(R.string.update_check);
-        Setting.putUpdate(true);
+        manual = true;
         return this;
     }
 
     public void start(FragmentActivity activity) {
-        if (!Setting.getUpdate()) return;
         Task.execute(() -> doInBackground(activity));
     }
 
@@ -61,8 +65,12 @@ public class Updater implements Download.Callback, UpdateListener {
             JSONObject object = new JSONObject(OkHttp.string(getJson()));
             String name = object.optString("name");
             String desc = object.optString("desc");
-            int code = object.optInt("code");
-            if (code <= BuildConfig.VERSION_CODE) return;
+            code = object.optInt("code");
+            if (code <= BuildConfig.VERSION_CODE) {
+                if (manual) App.post(() -> Notify.show("已是最新版本"));
+                return;
+            }
+            if (!manual && code == Setting.getUpdateSkip()) return;
             // 二次开发：JSON 里可以用 "apk" 字段指定下载目录（后面自动拼「mobile-arm64_v8a.apk」），
             // 或用 "url" 字段给完整下载直链（网盘直链常带参数，原样使用）；换下载服务器不用重新打包
             String url = object.optString("url");
@@ -70,6 +78,7 @@ public class Updater implements Download.Callback, UpdateListener {
             App.post(() -> show(activity, name, desc));
         } catch (Exception e) {
             e.printStackTrace();
+            if (manual) App.post(() -> Notify.show("检查更新失败，请稍后再试"));
         }
     }
 
@@ -86,7 +95,7 @@ public class Updater implements Download.Callback, UpdateListener {
 
     @Override
     public void onCancel(View view) {
-        Setting.putUpdate(false);
+        Setting.putUpdateSkip(code);
         download.cancel();
         dismiss();
     }

@@ -121,6 +121,15 @@ public class Setting {
         Prefers.put("update", update);
     }
 
+    /** 二次开发：更新弹窗点「取消」只跳过这一个版本号，出了更新的版本照常提示 */
+    public static int getUpdateSkip() {
+        return Prefers.getInt("update_skip", 0);
+    }
+
+    public static void putUpdateSkip(int code) {
+        Prefers.put("update_skip", code);
+    }
+
     public static boolean isAdblock() {
         return Prefers.getBoolean("adblock", true);
     }

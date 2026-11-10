@@ -82,9 +82,35 @@ public class Updater implements Download.Callback, UpdateListener {
         }
     }
 
+    /**
+     * 二次开发：检查更新在后台跑，回来时启动它的页面可能已被重建 / 关掉（切深色模式、刷新配置等），
+     * 往已销毁的页面上弹窗会崩溃（FragmentManager has been destroyed，5.6.1.5 手机上出现过）。
+     * 改为优先用当前在前台的页面；没有能用的页面就不弹，下次启动再提示。
+     */
     private void show(FragmentActivity activity, String version, String desc) {
+        show(activity, version, desc, 5);
+    }
+
+    /** retry：页面正在重建（如手机首页按壁纸换主题会 recreate）时，隔 1 秒再试几次 */
+    private void show(FragmentActivity activity, String version, String desc, int retry) {
+        FragmentActivity host = usable(App.activity()) ? (FragmentActivity) App.activity() : usable(activity) ? activity : null;
+        if (host == null) {
+            if (retry > 0) App.post(() -> show(activity, version, desc, retry - 1), 1000);
+            return;
+        }
         dismiss();
-        dialog = UpdateDialog.create().title(ResUtil.getString(R.string.update_version, version)).desc(desc).listener(this).show(activity);
+        try {
+            dialog = UpdateDialog.create().title(ResUtil.getString(R.string.update_version, version)).desc(desc).listener(this).show(host);
+        } catch (Exception e) {
+            e.printStackTrace();
+            dialog = null;
+        }
+    }
+
+    private static boolean usable(android.app.Activity activity) {
+        if (!(activity instanceof FragmentActivity item)) return false;
+        if (item.isFinishing() || item.isDestroyed()) return false;
+        return !item.getSupportFragmentManager().isDestroyed() && !item.getSupportFragmentManager().isStateSaved();
     }
 
     @Override

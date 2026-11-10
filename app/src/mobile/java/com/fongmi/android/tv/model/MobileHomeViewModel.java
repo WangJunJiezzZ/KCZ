@@ -11,7 +11,10 @@ import com.fongmi.android.tv.bean.Class;
 import com.fongmi.android.tv.bean.Filter;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Vod;
+import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.utils.HomeRowPlanner;
+import com.fongmi.android.tv.utils.Platform;
+import com.fongmi.android.tv.utils.ResUtil;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -20,7 +23,15 @@ import java.util.List;
 
 /** Mobile-only feed. Requests are serial, bounded and cancelled on source change. */
 public class MobileHomeViewModel extends ViewModel {
-    public record Row(String title, Class type, List<Vod> items) {}
+    /**
+     * 一行：标题 + 「查看全部」对应的分类 + 片子。
+     * 二次开发：extend 是平台页（奈飞等）按筛选拆出来的行的筛选条件；platforms 为 true 的是首页「平台精选」行（卡片是平台，不是片子）
+     */
+    public record Row(String title, Class type, List<Vod> items, HashMap<String, String> extend, boolean platforms) {
+        public Row(String title, Class type, List<Vod> items) {
+            this(title, type, items, null, false);
+        }
+    }
 
     private final MutableLiveData<List<Row>> rows = new MutableLiveData<>();
     private enum TaskType { CATEGORY }
@@ -33,6 +44,8 @@ public class MobileHomeViewModel extends ViewModel {
         int token = ++generation;
         tasks.cancelAll();
         List<Row> initial = new ArrayList<>();
+        // 二次开发：「平台精选」行（奈飞等）放最上面（电视版在继续观看下面，手机首页没有继续观看行）
+        if (!Platform.all().isEmpty()) initial.add(new Row(ResUtil.getString(R.string.home_platform), null, new ArrayList<>(), null, true));
         if (!home.getList().isEmpty()) initial.add(new Row("为你推荐", null, new ArrayList<>(home.getList())));
         rows.setValue(initial);
         LinkedHashSet<Class> categories = new LinkedHashSet<>();

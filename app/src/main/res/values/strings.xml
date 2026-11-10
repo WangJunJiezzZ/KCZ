@@ -65,6 +65,8 @@
     <string name="danmaku_on">Danmaku: On</string>
     <string name="danmaku_off">Danmaku: Off</string>
     <string name="home_browse_all">All categories</string>
+    <string name="home_platform">Platforms</string>
+    <string name="home_platform_desc">Popular %s series and movies. Pick a title to play it right away.</string>
     <string name="netdisk_login_opening">Not logged in to <xliff:g name="disk">%s</xliff:g>, opening QR login…</string>
     <string name="netdisk_login_checking">Checking <xliff:g name="disk">%s</xliff:g> login…</string>
     <string name="netdisk_login_waiting">Scan with the <xliff:g name="disk">%s</xliff:g> app. Playback will retry after login.</string>

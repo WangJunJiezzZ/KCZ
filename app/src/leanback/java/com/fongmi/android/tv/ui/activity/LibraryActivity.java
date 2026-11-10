@@ -61,6 +61,7 @@ import com.fongmi.android.tv.utils.Clock;
 import com.fongmi.android.tv.utils.KeyUtil;
 import com.fongmi.android.tv.utils.LibraryPlanner;
 import com.fongmi.android.tv.utils.Notify;
+import com.fongmi.android.tv.utils.Platform;
 import com.fongmi.android.tv.utils.ResUtil;
 
 import java.util.ArrayList;
@@ -99,6 +100,7 @@ public class LibraryActivity extends BaseActivity implements LandscapeCardPresen
      * 动漫 / 短剧行来自别的站时 Cache 里也没有它的筛选条件。进程被回收重建时退回 Intent + Cache。
      */
     private static Result sHandoff;
+    private static boolean sOpenLibrary;
 
     private ActivityLibraryBinding mBinding;
     private ArrayObjectAdapter mTabAdapter;
@@ -111,6 +113,8 @@ public class LibraryActivity extends BaseActivity implements LandscapeCardPresen
     private Clock mClock;
     private Result mResult;
     private String mKey;
+    /** 二次开发：平台栏目（奈飞等）打开时非空 */
+    private Platform mPlatform;
 
     private final Map<String, Tab> mTabs = new HashMap<>();
     private Tab mTab;
@@ -182,6 +186,12 @@ public class LibraryActivity extends BaseActivity implements LandscapeCardPresen
         mResult = handoff != null ? handoff : getIntent().getParcelableExtra("result");
         if (mResult == null) mResult = Result.empty();
         mClock = Clock.create(mBinding.clock);
+        mPlatform = Platform.find(mKey);
+        if (mPlatform != null) {
+            mBinding.brand.setText(mPlatform.getWordmark());
+            mBinding.brand.setTextColor(mPlatform.getColor());
+            mBinding.brand.setVisibility(View.VISIBLE);
+        }
         mBillboard = new Billboard(this, mBinding.backdrop, mBinding.keyart, mBinding.info, null, mBinding.billTitle, mBinding.billMeta, mBinding.billDesc);
         setRail();
         setRecyclerView();
@@ -213,7 +223,8 @@ public class LibraryActivity extends BaseActivity implements LandscapeCardPresen
     private void setRail() {
         mBinding.rail.setAdapter(new ItemBridgeAdapter(mFuncAdapter = new ArrayObjectAdapter(mRailPresenter = new HomeRailPresenter(this))));
         mBinding.rail.setVerticalSpacing(ResUtil.dp2px(6));
-        mRailPresenter.setCurrent(R.string.home_vod);
+        // 平台栏目（奈飞等）不算「片库」，导航里不高亮
+        mRailPresenter.setCurrent(mPlatform != null ? 0 : R.string.home_vod);
         List<Func> items = new ArrayList<>();
         items.add(Func.create(R.string.home_nf_home));
         items.add(Func.create(R.string.home_vod));
@@ -801,12 +812,26 @@ public class LibraryActivity extends BaseActivity implements LandscapeCardPresen
     public void onItemClick(Func item) {
         int res = item.getResId();
         if (res == R.string.home_nf_home) finish();
+        else if (res == R.string.home_vod && mPlatform != null) openHomeLibrary();
         else if (res == R.string.home_vod) takeFocus(true);
         else if (res == R.string.home_live) LiveActivity.start(this);
         else if (res == R.string.home_keep) KeepActivity.start(this);
         else if (res == R.string.home_push) PushActivity.start(this);
         else if (res == R.string.home_search) SearchActivity.start(this);
         else if (res == R.string.home_setting) SettingActivity.start(this);
+    }
+
+    /** 平台页里点「片库」：片库要用首页的数据（在首页手里），先回首页，由首页打开 */
+    private void openHomeLibrary() {
+        sOpenLibrary = true;
+        finish();
+    }
+
+    /** 首页回到前台时调用：平台页要求打开片库就返回 true（只生效一次） */
+    public static boolean consumeOpenLibrary() {
+        boolean open = sOpenLibrary;
+        sOpenLibrary = false;
+        return open;
     }
 
     @Override

@@ -48,8 +48,12 @@ class VodFallbackPolicy {
         search(keyword, false, true);
     }
 
+    /** 二次开发：这次搜索是不是从「按片名找片」（msearch:）发起的 */
+    private boolean searchFromIndex;
+
     private void search(String keyword, boolean autoFallback, boolean strict) {
         strictMatch = strict;
+        searchFromIndex = host.getVodId().startsWith(VodPlaybackController.SEARCH_PREFIX);
         state.getSources().clear();
         state.setSearchKeyword(keyword);
         state.setAutoFallback(autoFallback);
@@ -121,6 +125,9 @@ class VodFallbackPolicy {
     private boolean mismatch(Vod item) {
         if (host.getVodId().equals(item.getId())) return true;
         if (state.hasFailedId(item.getId())) return true;
+        // 二次开发：按片名找片（索引站 / 平台栏目）时片名来自片单，站点常带「第五季」「4K」之类后缀，放宽成同名 + 少量后缀
+        // （第一个结果一到就切过去了，vodId 不再是 msearch:，所以用开始搜索时记下的标记）
+        if (state.isAutoFallback() && searchFromIndex) return !isSameShow(item.getName(), state.getSearchKeyword());
         if (state.isAutoFallback()) return !item.getName().equals(state.getSearchKeyword());
         if (strictMatch) return !isSameTitle(item.getName(), state.getSearchKeyword());
         return !item.getName().contains(state.getSearchKeyword());
@@ -131,6 +138,20 @@ class VodFallbackPolicy {
         String n = normalize(name);
         String k = normalize(keyword);
         return !k.isEmpty() && n.startsWith(k) && n.length() - k.length() <= 6;
+    }
+
+    /** 季数 / 画质 / 语言 / 集数这类后缀，可以重复出现，如「第五季4K国语」 */
+    private static final java.util.regex.Pattern SHOW_SUFFIX = java.util.regex.Pattern.compile(
+            "(第?[0-9一二三四五六七八九十]{1,3}[季部]|s\\d{1,2}|season\\d{1,2}|\\d{1,2}|(19|20)\\d{2}|4k|8k|1080p|2160p|hd|蓝光|高清|超清|国语|粤语|英语|中字|双语|完结|全\\d{1,4}集|\\d{1,4}集|剧版|电视剧|美剧|韩剧|日剧|英剧)*");
+
+    /**
+     * 二次开发：按片名找片（索引站 / 平台栏目）用。片名相同，或只多了季数 / 画质 / 语言之类的后缀才算同一部；
+     * 「孤国春秋：七王丧钟」这种带副标题的是另一部（系列电影），不算。
+     */
+    static boolean isSameShow(String name, String keyword) {
+        String n = normalize(name);
+        String k = normalize(keyword);
+        return !k.isEmpty() && n.startsWith(k) && SHOW_SUFFIX.matcher(n.substring(k.length())).matches();
     }
 
     private static String normalize(String text) {

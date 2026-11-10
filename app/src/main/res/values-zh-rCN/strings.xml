@@ -65,6 +65,8 @@
     <string name="danmaku_on">弹幕：开</string>
     <string name="danmaku_off">弹幕：关</string>
     <string name="home_browse_all">全部分类</string>
+    <string name="home_platform">平台精选</string>
+    <string name="home_platform_desc">%s 的热门剧集、电影，选片直接播放，播放页可换其他站点</string>
     <string name="netdisk_login_opening">没有登录<xliff:g name="disk">%s</xliff:g>网盘，正在打开扫码登录…</string>
     <string name="netdisk_login_checking">播放失败，正在检查<xliff:g name="disk">%s</xliff:g>网盘登录状态…</string>
     <string name="netdisk_login_waiting">请用<xliff:g name="disk">%s</xliff:g> App 扫码，登录成功后会自动重新播放</string>

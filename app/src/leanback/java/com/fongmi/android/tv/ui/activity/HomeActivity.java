@@ -84,6 +84,7 @@ import com.fongmi.android.tv.ui.presenter.HeaderPresenter;
 import com.fongmi.android.tv.ui.presenter.HistoryPresenter;
 import com.fongmi.android.tv.ui.presenter.HomeHeaderPresenter;
 import com.fongmi.android.tv.ui.presenter.HomePosterPresenter;
+import com.fongmi.android.tv.ui.presenter.HomePlatformPresenter;
 import com.fongmi.android.tv.ui.presenter.HomeRailPresenter;
 import com.fongmi.android.tv.ui.presenter.HomeResumePresenter;
 import com.fongmi.android.tv.ui.presenter.ProgressPresenter;
@@ -95,6 +96,7 @@ import com.fongmi.android.tv.utils.HomeRowPlanner;
 import com.fongmi.android.tv.utils.ImgUtil;
 import com.fongmi.android.tv.utils.KeyUtil;
 import com.fongmi.android.tv.utils.Notify;
+import com.fongmi.android.tv.utils.Platform;
 import com.fongmi.android.tv.utils.PermissionUtil;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Task;
@@ -116,7 +118,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
-public class HomeActivity extends BaseActivity implements CustomTitleView.Listener, HomePosterPresenter.Listener, FuncPresenter.OnClickListener, HomeResumePresenter.Listener {
+public class HomeActivity extends BaseActivity implements CustomTitleView.Listener, HomePosterPresenter.Listener, FuncPresenter.OnClickListener, HomeResumePresenter.Listener, HomePlatformPresenter.Listener {
 
     private ActivityHomeBinding mBinding;
     private ArrayObjectAdapter mHistoryAdapter;
@@ -285,6 +287,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         selector.addPresenter(Vod.class, new HomePosterPresenter(this));
         selector.addPresenter(ListRow.class, new CustomRowPresenter(12, FocusHighlight.ZOOM_FACTOR_SMALL, HorizontalGridView.FOCUS_SCROLL_ALIGNED), HomePosterPresenter.class);
         selector.addPresenter(ListRow.class, new CustomRowPresenter(12, FocusHighlight.ZOOM_FACTOR_SMALL, HorizontalGridView.FOCUS_SCROLL_ALIGNED), HomeResumePresenter.class);
+        selector.addPresenter(ListRow.class, new CustomRowPresenter(12, FocusHighlight.ZOOM_FACTOR_SMALL, HorizontalGridView.FOCUS_SCROLL_ALIGNED), HomePlatformPresenter.class);
         mBinding.recycler.setAdapter(new ItemBridgeAdapter(mAdapter = new ArrayObjectAdapter(selector)));
         mBinding.recycler.setVerticalSpacing(ResUtil.dp2px(8));
         // 当前行贴顶：焦点行的顶部固定在内容区顶部下方 30dp（留给行标题），上一行完整移出画面
@@ -309,6 +312,8 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     private void setAdapter() {
         mHistoryAdapter = new ArrayObjectAdapter(mPresenter = new HomeResumePresenter(this));
         mAdapter.add(R.string.home_nf_history);
+        // 二次开发：「平台精选」放在继续观看下面、热门推荐上面（不随首页刷新重建）
+        addPlatformRow();
         mAdapter.add(R.string.home_nf_recommend);
     }
 
@@ -502,6 +507,31 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         mBrowseItems.add(more);
     }
 
+    // ===== 二次开发：「平台精选」行（奈飞等），放在继续观看下面、热门推荐上面；片单来自 TMDB，见 Platform =====
+
+    private void addPlatformRow() {
+        List<Platform> items = Platform.all();
+        if (items.isEmpty()) return;
+        ArrayObjectAdapter adapter = new ArrayObjectAdapter(new HomePlatformPresenter(this));
+        adapter.addAll(0, items);
+        mAdapter.add(new HomeRowTitle(getString(R.string.home_platform)));
+        mAdapter.add(new ListRow(adapter));
+    }
+
+    @Override
+    public void onPlatformClick(Platform item) {
+        LibraryActivity.start(this, item.getKey(), item.home(), null);
+    }
+
+    @Override
+    public void onPlatformFocus(Platform item) {
+        // 封面在卡片显示时就开始取了，聚焦时基本已在缓存里（同步回调）
+        item.cover(url -> {
+            if (url.isEmpty()) return;
+            mBillboard.show(getString(R.string.home_platform), item.getWordmark(), item.getSlogan(), getString(R.string.home_platform_desc, item.getName()), url, null, "");
+        });
+    }
+
     @Override
     public void onMore(HomeMore item) {
         LibraryActivity.start(this, item.getSiteKey(), item.getResult(), item.getTypeId());
@@ -546,8 +576,8 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     private void getHistory(boolean renew) {
         List<History> items = History.get();
         int historyIndex = getHistoryIndex();
-        int recommendIndex = getRecommendIndex();
-        boolean exist = recommendIndex - historyIndex == 2;
+        // 二次开发：继续观看和推荐之间夹了「平台精选」，不能再用两个标题的间距判断，直接看标题后面是不是观看记录行
+        boolean exist = historyIndex < mAdapter.size() && mAdapter.get(historyIndex) instanceof ListRow row && row.getAdapter() == mHistoryAdapter;
         if (renew) mHistoryAdapter = new ArrayObjectAdapter(mPresenter = new HomeResumePresenter(this));
         if ((items.isEmpty() && exist) || (renew && exist)) mAdapter.removeItems(historyIndex, 1);
         if ((!items.isEmpty() && !exist) || (renew && exist)) mAdapter.add(historyIndex, new ListRow(mHistoryAdapter));
@@ -729,6 +759,8 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         super.onResume();
         mClock.start();
         restoreContentFocus();
+        // 二次开发：在平台页（奈飞等）点了导航里的「片库」：回到首页后由首页打开片库
+        if (LibraryActivity.consumeOpenLibrary()) LibraryActivity.start(this, getHome().getKey(), mResult, null);
     }
 
     /** 第一个海报行（ListRow）在列表里的位置；行标题等不能获得焦点的项不算 */

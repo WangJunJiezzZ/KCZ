@@ -50,6 +50,15 @@ public class TypeAdapter extends RecyclerView.Adapter<TypeAdapter.ViewHolder> {
         notifyDataSetChanged();
     }
 
+    /** 二次开发：平台页（奈飞等）用，只放这些分类，不加「首页」 */
+    public void setItems(List<Class> items) {
+        mItems.clear();
+        mItems.addAll(items);
+        for (Class item : mItems) item.setSelected(false);
+        if (!mItems.isEmpty()) mItems.get(0).setSelected(true);
+        notifyDataSetChanged();
+    }
+
     public void setSelected(int position) {
         for (Class item : mItems) item.setSelected(false);
         mItems.get(position).setSelected(true);

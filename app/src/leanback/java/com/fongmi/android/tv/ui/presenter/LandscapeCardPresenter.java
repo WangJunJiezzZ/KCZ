@@ -82,7 +82,11 @@ public class LandscapeCardPresenter extends Presenter {
         String cached = item.hasBackdrop() ? item.getBackdrop() : Backdrop.cached(item.getName(), item.getYear());
         if (cached != null) {
             if (cached.isEmpty()) showPoster(holder, item);
-            else showImage(holder, item, Backdrop.sized(cached, "w780"));
+            else {
+                // 二次开发：源自带剧照（如平台栏目）时，下载期间也先按海报样式显示，不留灰块；内存命中时 Glide 同步回调，海报马上被盖掉、不闪
+                showPoster(holder, item);
+                showImage(holder, item, Backdrop.sized(cached, "w780"));
+            }
         } else {
             // 查剧照期间先按海报样式显示（不留一块空白），查到后剧照淡入盖上
             showPoster(holder, item);

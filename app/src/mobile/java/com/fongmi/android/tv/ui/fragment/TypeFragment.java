@@ -122,7 +122,7 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
     private void setStyle(Style style) {
         if (isHome()) {
             mBinding.recycler.setLayoutManager(new LinearLayoutManager(requireContext()));
-            mBinding.recycler.setAdapter(mFeed = new MobileHomeAdapter(this, type -> getParent().selectType(type)));
+            mBinding.recycler.setAdapter(mFeed = new MobileHomeAdapter(this, row -> getParent().selectType(row.type())));
             return;
         }
         mBinding.recycler.setAdapter(mAdapter = new VodAdapter(this, style, Product.getSpec(requireActivity(), style)));

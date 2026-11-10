@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 二次开发：平台卡片左侧压暗（字标底衬），右边露出剧照 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <corners android:radius="6dp" />
+    <gradient
+        android:angle="0"
+        android:centerColor="#99000000"
+        android:endColor="#1A000000"
+        android:startColor="#F2000000" />
+</shape>

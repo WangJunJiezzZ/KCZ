@@ -113,6 +113,22 @@
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
+        <!-- 二次开发：平台栏目（奈飞等）的字标，普通片库不显示 -->
+        <TextView
+            android:id="@+id/brand"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="12dp"
+            android:fontFamily="sans-serif-condensed"
+            android:letterSpacing="0.04"
+            android:textSize="24sp"
+            android:textStyle="bold"
+            android:visibility="gone"
+            tools:text="NETFLIX"
+            tools:textColor="#E50914"
+            tools:visibility="visible" />
+
         <androidx.leanback.widget.HorizontalGridView
             android:id="@+id/tabs"
             android:layout_width="0dp"

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CookieJar } from 'tough-cookie';
+import { orderQuarkStreams, quarkFormats, quarkQualityLabels, quarkStreamDetails } from './quark-streams.mjs';
 
 const authOrigin = 'https://uop.quark.cn';
 const driveOrigin = 'https://drive-pc.quark.cn';
@@ -176,18 +177,36 @@ export function trustedQuarkMedia(value) {
   }
 }
 
-export async function getQuarkMedia(jar, fid, preferred) {
+export async function getQuarkMedia(jar, fid, file, preferred, probeSize) {
   const result = await drive(driveOrigin, '/file/v2/play', { jar, body: { fid } });
   const versions = new Map();
+  let pending = false;
+  let probedSize = false;
   for (const version of result.data?.video_list || []) {
-    const info = version.video_info;
-    if (!info || info.finish === false || info.success === false) continue;
+    const info = version?.video_info;
+    if (!info) continue;
+    if (info.finish === false) pending = true;
+    if (info.finish === false || info.success === false) continue;
     const url = trustedQuarkMedia(info.url);
-    if (url) versions.set(String(version.resolution).toLowerCase(), url);
+    if (!url) continue;
+
+    const tier = String(version.resolution).toLowerCase();
+    const extension = url.pathname.split('.').pop().toLowerCase().replace(/^m4v$/, 'mp4');
+    const reportedFormat = String(info.format || '').toLowerCase()
+      .replace(/^matroska$/, 'mkv').replace(/^hls$/, 'm3u8').replace(/^m4v$/, 'mp4');
+    const possibleFormat = extension === 'm3u8' || !quarkFormats.has(reportedFormat) ? extension : reportedFormat;
+    let size = Number(info.size ?? version.size);
+    if (!(size > 0) && file.size > 0 && tier === 'super' && possibleFormat !== 'm3u8' && !probedSize && probeSize) {
+      probedSize = true;
+      size = await probeSize(url);
+    }
+    const original = possibleFormat !== 'm3u8' && file.size > 0 && size === file.size;
+    const quality = original ? 'original' : tier;
+    if (!quarkQualityLabels.has(quality) || versions.has(quality)) continue;
+
+    const sourceFormat = original ? file.name.split('.').pop().toLowerCase().replace(/^m4v$/, 'mp4') : '';
+    const format = [possibleFormat, sourceFormat].find(value => quarkFormats.has(value)) || 'mp4';
+    versions.set(quality, { url, ...quarkStreamDetails(info, quality, format) });
   }
-  const options = preferred === '4k' ? ['4k', '2k', 'high', 'normal', 'low'] : ['high', 'normal', 'low', '4k'];
-  const resolution = options.find(name => versions.has(name));
-  if (!resolution) throw new Error('夸克转码尚未就绪，请稍后重试。');
-  const url = versions.get(resolution);
-  return { url, hls: /\.m3u8$/i.test(url.pathname) };
+  return { streams: orderQuarkStreams(versions, preferred), pending };
 }

@@ -2,13 +2,16 @@ import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { prepareVisitorFlower, serveVisitorMedia, startVisitorQr, visitorCatalog, visitorQrStatus } from './flower-visitor.mjs';
+import { isBridgeMediaPath } from './quark-flower-bridge.mjs';
+import { quarkFormats } from './quark-streams.mjs';
 
 const visitorMode = process.env.KCZ_FLOWER_MODE === 'visitor';
 const bridgePort = Number(process.env.KCZ_FLOWER_BRIDGE_PORT);
 const bridgeOrigin = !visitorMode && Number.isInteger(bridgePort) && bridgePort > 0 && bridgePort < 65536
   ? 'http://127.0.0.1:' + bridgePort
   : '';
-const mediaRoute = /^\/(?:flower-(?:4k|super)\.mp4|flower-media\/[a-zA-Z0-9_-]+\/(?:4k|super)\.mp4)$/;
+const bridgeMediaTypes = new Set(quarkFormats.values());
+const selectionRoute = /^\/flower-media\/([a-f0-9]{32})\/(original|4k|super)\.mp4$/;
 const playerPrefix = '/media/huajuan';
 const externalOrigin = process.env.KCZ_FLOWER_HTTPS_ORIGIN || '';
 const bridgeTokenFile = bridgeOrigin && process.env.KCZ_FLOWER_BRIDGE_TOKEN_FILE;
@@ -34,7 +37,7 @@ function localPlaylist(value) {
     if (!label || !address) return [];
     try {
       const media = new URL(address, origin);
-      return media.origin === origin && mediaRoute.test(media.pathname)
+      return media.origin === origin && (visitorMode ? selectionRoute.test(media.pathname) : isBridgeMediaPath(media.pathname))
         ? [label + '$' + playerPrefix + media.pathname]
         : [];
     } catch {
@@ -97,7 +100,8 @@ export async function handleFlowerAction(incoming, response) {
   try { selection = JSON.parse(body); } catch { return reject(400, '选集参数无效。'); }
   if (incoming.url !== '/flower/prepare' && !visitorMode) return reject(404, '夸克扫码入口未启用。');
   if (incoming.url === '/flower/qr/status') return visitorQrStatus(incoming, response);
-  const match = /^\/media\/huajuan\/flower-media\/([a-f0-9]{32})\/(4k|super)\.mp4$/.exec(selection?.path || '');
+  const match = typeof selection?.path === 'string' && selection.path.startsWith(playerPrefix)
+    ? selectionRoute.exec(selection.path.slice(playerPrefix.length)) : null;
   if (!match) return reject(400, '选集参数无效。');
   if (incoming.url === '/flower/qr/start') return startVisitorQr(incoming, response, match[1]);
   if (visitorMode) return prepareVisitorFlower(incoming, response, match[1], match[2]);
@@ -108,17 +112,24 @@ export async function handleFlowerAction(incoming, response) {
   });
   const result = await reply.json();
   if (!reply.ok) return reject(502, result.message || '夸克暂时未能准备播放。');
-  if (!mediaRoute.test(result.path) || !result.path.startsWith('/flower-media/' + match[1] + '/')) {
+  const episodePath = '/flower-media/' + match[1] + '/';
+  const validStream = stream => typeof stream?.path === 'string' &&
+    stream.path.startsWith(episodePath) && isBridgeMediaPath(stream.path);
+  const candidates = Array.isArray(result.streams) ? result.streams : [{ path: result.path }];
+  const streams = candidates.filter(validStream).map(({ path, label, type, original }) => ({
+    path: playerPrefix + path, label, type, original: original === true
+  }));
+  if (!streams.length) {
     return reject(502, '夸克返回了无效的播放路径。');
   }
   response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
-    .end(JSON.stringify({ path: playerPrefix + result.path }));
+    .end(JSON.stringify({ path: streams[0].path, streams }));
 }
 
 export async function serveFlowerMedia(incoming, response, path) {
   const upstreamPath = path.slice(playerPrefix.length);
   if (visitorMode) return serveVisitorMedia(incoming, response, upstreamPath);
-  if (!flowerSource || !mediaRoute.test(upstreamPath)) {
+  if (!flowerSource || !isBridgeMediaPath(upstreamPath)) {
     response.writeHead(404).end();
     return;
   }
@@ -147,11 +158,15 @@ export async function serveFlowerMedia(incoming, response, path) {
     response.writeHead(416, size ? { 'Content-Range': size } : {}).end();
     return;
   }
-  if (![200, 206].includes(media.status) || !/^video\/mp4\b/i.test(media.headers.get('content-type') || '')) {
+  const mediaType = media.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  if (![200, 206].includes(media.status) || !bridgeMediaTypes.has(mediaType)) {
     await media.body?.cancel();
     throw new Error('Flower media unavailable');
   }
-  const headers = { 'Content-Type': 'video/mp4', 'Cache-Control': 'private, no-store', 'Accept-Ranges': 'bytes' };
+  const headers = {
+    'Content-Type': mediaType, 'Cache-Control': 'private, no-store', 'Accept-Ranges': 'bytes',
+    'X-Content-Type-Options': 'nosniff'
+  };
   for (const key of ['content-range', 'content-length']) {
     const value = media.headers.get(key);
     if (value) headers[key] = value;

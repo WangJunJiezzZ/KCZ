@@ -10,7 +10,8 @@ const videoFile = /\.(?:mp4|m4v|mkv|avi|mov|webm|ts)$/i;
 const destination = 'Wexfnw';
 const previousDestination = '来自：分享';
 const execute = promisify(execFile);
-const qualities = [['4k', '夸克 4K 转码'], ['super', '夸克 高清转码']];
+const bridgeQualities = [['4k', '夸克 4K 转码'], ['super', '夸克 高清转码']];
+const visitorQualities = [['original', '夸克 原画优先'], ['4k', '夸克 4K 优先'], ['super', '夸克 高清优先']];
 const categories = [
   { type_id: 1, type_name: '电影' },
   { type_id: 2, type_name: '剧集' },
@@ -62,7 +63,8 @@ function picture(value) {
   }
 }
 
-export function createFlowerLibrary({ cliPath, cwd, findTarget, findFile, existingSample = {}, resolveCloud, shareReader }) {
+export function createFlowerLibrary({ cliPath, cwd, findTarget, findFile, existingSample = {}, resolveCloud, shareReader, original = false }) {
+  const qualities = shareReader || original ? visitorQualities : bridgeQualities;
   const selections = new Map();
   const pending = new Map();
   const uncertainTransfers = new Map();
@@ -273,7 +275,8 @@ export function createFlowerLibrary({ cliPath, cwd, findTarget, findFile, existi
       pending.set(identity, work);
     }
     const personal = await work;
-    const quality = await resolveCloud(key, personal, requested);
+    const quality = await resolveCloud(key, personal, requested, file);
+    if (typeof quality === 'object') return quality;
     return { quality, path: '/flower-media/' + key + '/' + quality + '.mp4' };
   }
 

@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFlowerLibrary } from './flower-library.mjs';
+import { readQuarkTvDownload, readQuarkTvVariants, startFlowerBridge } from './quark-flower-bridge.mjs';
+import { orderQuarkStreams } from './quark-streams.mjs';
 
 if (!process.env.KCZ_QUARK_STATE_DIR) throw new Error('Set KCZ_QUARK_STATE_DIR to the existing local OpenList integration');
 const state = resolve(process.env.KCZ_QUARK_STATE_DIR);
@@ -106,22 +108,21 @@ async function lookup(parent, match) {
   }
 }
 
-async function loadVariants(fid) {
-  const playback = await readQuark({
-    method: 'streaming', group_by: 'source', fid, resolution: 'low,normal,high,super,2k,4k',
+async function loadVariants(fid, file) {
+  const params = {
+    group_by: 'source', fid, resolution: 'low,normal,high,super,2k,4k',
     support: 'dolby_vision'
-  });
-  const approved = new Map();
-  for (const info of playback.video_info || []) {
-    if (!['4k', 'super', 'high'].includes(info.resolution) || info.format !== 'mp4' ||
-        info.trans_status !== 'success' || info.accessable !== 1 || info.size <= 0 || !info.url) continue;
-    const url = new URL(info.url);
-    if (url.protocol === 'https:' && url.hostname.endsWith('.drive.quark.cn') && !url.username && !url.password) {
-      approved.set(info.resolution, { url: url.href, size: info.size });
-    }
-  }
-  if (!approved.has('super') && approved.has('high')) approved.set('super', approved.get('high'));
-  return approved;
+  };
+  const playback = await readQuark({ ...params, method: 'streaming' }).catch(() => null);
+  const variants = playback ? readQuarkTvVariants(playback, file.size) : new Map();
+  if (variants.has('original')) return variants;
+
+  // Some stored files get an original download URL but no playable streaming variants.
+  const download = await readQuark({ ...params, method: 'download' }).catch(() => null);
+  const original = readQuarkTvDownload(download, fid, file);
+  if (original) variants.set('original', original);
+  else if (!variants.size && !playback && !download) throw new Error('夸克取流接口暂时无法返回播放地址，请稍后重试。');
+  return variants;
 }
 
 globalThis.fetch = async (url, init) => {
@@ -166,10 +167,10 @@ async function getClient() {
   return session;
 }
 
-function currentVariants(fid, stale) {
+function currentVariants(fid, file, stale) {
   const current = variantCache.get(fid);
   if (current && current.until > Date.now() && !stale) return current.value;
-  const entry = { until: Date.now() + 15 * 60 * 1000, value: loadVariants(fid) };
+  const entry = { until: Date.now() + 15 * 60 * 1000, value: loadVariants(fid, file) };
   if (variantCache.size >= 192) variantCache.delete(variantCache.keys().next().value);
   variantCache.set(fid, entry);
   entry.value.then(result => {
@@ -186,28 +187,34 @@ const findFile = (parent, file) => {
   return lookup(parent, item => item.filename === file.name && Number(item.size) === file.size);
 };
 async function resolveVariant(quality, stale, key) {
-  if (!key && !legacyFile) legacyFile = await findFile(rootId, { name: sample.filename, size: sample.size });
-  const fid = key ? saved.get(key) : legacyFile;
-  return fid ? (await currentVariants(fid, stale)).get(quality) : null;
+  if (key) {
+    const file = saved.get(key);
+    return file ? (await currentVariants(file.fid, file, stale)).get(quality) : null;
+  }
+  if (!legacyFile) legacyFile = await findFile(rootId, { name: sample.filename, size: sample.size });
+  if (!legacyFile) return null;
+  const variants = await currentVariants(legacyFile, { name: sample.filename, size: sample.size }, stale);
+  return variants.get(quality) || (quality === 'super' ? variants.get('high') : null);
 }
 
 const library = createFlowerLibrary({
   cliPath: process.env.KCZ_QUARK_CLI,
   cwd: join(state, 'scratch'),
   existingSample: sample,
+  original: true,
   findTarget: name => lookup(rootId, item => item.filename === name && Number(item.isdir) === 1),
   findFile,
-  async resolveCloud(key, fid, requested) {
-    const variants = await currentVariants(fid);
-    const quality = [requested, 'super', '4k'].find(option => variants.has(option));
-    if (!quality) throw new Error('文件已转存，夸克转码还未就绪，请稍后再播放。');
+  async resolveCloud(key, fid, requested, file) {
+    const variants = await currentVariants(fid, file);
+    const streams = orderQuarkStreams(variants, requested).map(({ quality, format, type, label, original }) => ({
+      path: '/flower-media/' + key + '/' + quality + '.' + format, type, label, original
+    }));
+    if (!streams.length) throw new Error('文件已在网盘，夸克暂未提供可用的原画或转码线路。');
     if (saved.size >= 2500) saved.delete(saved.keys().next().value);
-    saved.set(key, fid);
-    return quality;
+    saved.set(key, { fid, name: file.name, size: file.size });
+    return { path: streams[0].path, streams };
   }
 });
 
-const { startFlowerPreview } = await importLocal('flower-variant-preview.mjs');
 await importLocal('loopback.mjs');
-startFlowerPreview(resolveVariant, library);
-void resolveVariant('4k').catch(() => console.log('Flower playback will retry authorization on demand'));
+startFlowerBridge(resolveVariant, library);

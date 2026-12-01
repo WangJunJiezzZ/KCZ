@@ -44,13 +44,14 @@
       <section id="library" aria-label="片库">
         <div id="shelf-head" class="shelf-head" hidden>
           <h2 id="shelf-title" hidden></h2>
-          <button id="clear-search" class="secondary" type="button" hidden>返回全部</button>
+          <button id="clear-search" class="secondary" type="button" hidden>返回片库</button>
           <label id="source-picker" hidden>片源 <select id="source-select"></select></label>
         </div>
         <div id="categories" class="categories" aria-label="分类"></div>
         <div id="library-feedback" class="catalog-feedback">
           <p id="library-status" class="status" role="status">正在加载片库…</p>
           <button id="library-retry" type="button" hidden>重试</button>
+          <button id="library-more" type="button" hidden>加载更多结果</button>
         </div>
         <div id="library-grid" class="grid"></div>
         <div id="library-end" aria-hidden="true"></div>
@@ -103,6 +104,7 @@
     </div>
     <video id="video" controls playsinline preload="metadata" hidden></video>
     <div id="player-tools" class="player-tools" hidden>
+      <span id="player-quality" class="muted" aria-live="polite" hidden></span>
       <div id="episode-step" class="episode-step" hidden>
         <button id="previous-episode" type="button">上一集</button>
         <button id="next-episode" type="button">下一集</button>

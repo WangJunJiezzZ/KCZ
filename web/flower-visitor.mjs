@@ -123,10 +123,22 @@ export async function prepareVisitorFlower(request, response, key, quality) {
     session.pending.set(identity, pending);
   }
   try {
-    const grant = await getQuarkMedia(session.jar, await pending, quality);
+    const { streams, pending: transcoding } = await getQuarkMedia(session.jar, await pending, file, quality,
+      url => probeMediaSize(session.jar, url));
+    if (!streams.length) {
+      return json(response, 502, { message: transcoding
+        ? '夸克正在处理转码，请稍后重试。' : '文件已在网盘，夸克暂未提供可用的原画或转码线路。' });
+    }
+    const grantId = randomBytes(16).toString('hex');
     if (session.media.size >= 30) session.media.delete(session.media.keys().next().value);
-    session.media.set(key + '/' + quality, { ...grant, expires: Date.now() + 20 * 60 * 1000, assets: new Map() });
-    return json(response, 200, { path: prefix + '/flower-media/' + key + '/' + quality + (grant.hls ? '.m3u8' : '.mp4') });
+    session.media.set(grantId, {
+      expires: Date.now() + 20 * 60 * 1000,
+      streams: streams.map(stream => ({ ...stream, assets: new Map() }))
+    });
+    const choices = streams.map(({ format, type, label, original }, index) => ({
+      path: prefix + '/flower-media/' + grantId + '/' + index + '.' + format, type, label, original
+    }));
+    return json(response, 200, { path: choices[0].path, streams: choices });
   } catch (error) {
     return json(response, 502, { message: /[\u3400-\u9fff]/.test(error.message) ? error.message : '夸克暂时未能准备播放。' });
   }
@@ -165,13 +177,27 @@ async function openMedia(jar, url, request, signal) {
   throw new Error('Quark media redirect limit');
 }
 
+async function probeMediaSize(jar, url) {
+  try {
+    const request = { method: 'GET', headers: { range: 'bytes=0-0' } };
+    const { result } = await openMedia(jar, url, request, AbortSignal.timeout(2500));
+    const total = /^bytes 0-0\/(\d+)$/.exec(result.headers.get('content-range') || '')?.[1];
+    await result.body?.cancel();
+    return result.status === 206 ? Number(total) : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export async function serveVisitorMedia(request, response, path) {
-  const match = /^\/flower-media\/([a-f0-9]{32}\/(?:4k|super))(?:\.(m3u8|mp4)|\/asset\/([a-f0-9]{24}))$/.exec(path);
+  const match = /^\/flower-media\/([a-f0-9]{32})\/(\d)(?:\.([a-z\d]{2,5})|\/asset\/([a-f0-9]{24}))$/.exec(path);
   const session = getSession(request);
   if (!session?.ready) return response.writeHead(401).end();
-  const grant = match && session.media.get(match[1]);
-  const target = match?.[3] ? grant?.assets.get(match[3]) : grant?.url;
-  if (!target || grant.expires <= Date.now()) return response.writeHead(404).end();
+  const group = match && session.media.get(match[1]);
+  if (!group || group.expires <= Date.now()) return response.writeHead(404).end();
+  const grant = group.streams[Number(match[2])];
+  const target = match[4] ? grant?.assets.get(match[4]) : match[3] === grant?.format ? grant.url : null;
+  if (!target) return response.writeHead(404).end();
   const range = request.headers.range;
   if (range && !/^bytes=(?:\d{1,16}-\d{0,16}|-\d{1,16})$/.test(range)) return response.writeHead(416).end();
   const controller = new AbortController();
@@ -181,21 +207,22 @@ export async function serveVisitorMedia(request, response, path) {
     const { result, url } = await openMedia(session.jar, target, request, controller.signal);
     const type = result.headers.get('content-type') || '';
     const headers = {
-      'Content-Type': type || 'application/octet-stream', 'Cache-Control': 'private, no-store',
+      'Content-Type': (!match[4] && (!type || type === 'application/octet-stream'))
+        ? grant.mime : type || 'application/octet-stream', 'Cache-Control': 'private, no-store',
       'Content-Security-Policy': "default-src 'none'; sandbox", 'X-Content-Type-Options': 'nosniff'
     };
-    if (result.ok && (match[2] === 'm3u8' || /mpegurl/i.test(type) || /\.m3u8$/i.test(url.pathname))) {
+    if (result.ok && (match[3] === 'm3u8' || /mpegurl/i.test(type) || /\.m3u8$/i.test(url.pathname))) {
       headers['Content-Type'] = 'application/vnd.apple.mpegurl';
       if (request.method === 'HEAD') return response.writeHead(200, headers).end();
       const manifest = await result.text();
       if (manifest.length > 2000000 || !manifest.trimStart().startsWith('#EXTM3U')) throw new Error('Invalid Quark HLS playlist');
       if (/\bKEYFORMAT="(?!identity")/i.test(manifest)) throw new Error('Unsupported protected format');
-      const playlist = rewriteManifest(manifest, url, grant, prefix + '/flower-media/' + match[1]);
+      const playlist = rewriteManifest(manifest, url, grant, prefix + '/flower-media/' + match[1] + '/' + match[2]);
       response.writeHead(200, headers).end(playlist);
       return;
     }
     clearTimeout(timer);
-    if (![200, 206, 416].includes(result.status) || (result.ok && type &&
+    if ((grant.original && range && result.status === 200) || ![200, 206, 416].includes(result.status) || (result.ok && type &&
         !/^(?:video\/|audio\/|application\/(?:octet-stream|mp4)\b|text\/vtt\b)/i.test(type))) {
       await result.body?.cancel();
       throw new Error('Quark media unavailable');

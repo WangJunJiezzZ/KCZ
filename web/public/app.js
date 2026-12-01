@@ -7,11 +7,14 @@ const libraryEnd = byId('library-end');
 const libraryFeedback = byId('library-feedback');
 const libraryStatus = byId('library-status');
 const libraryRetry = byId('library-retry');
+const libraryMore = byId('library-more');
 const sourceStatus = byId('source-status');
 const sourceSelect = byId('source-select');
+const searchConcurrency = 10;
 const playerDialog = byId('player-dialog');
 const playerStatus = byId('player-status');
 const playerActions = byId('player-actions');
+const playerQuality = byId('player-quality');
 const video = byId('video');
 const speed = byId('speed');
 
@@ -47,7 +50,7 @@ let lastSaved = 0;
 let hls;
 
 const libraryObserver = new IntersectionObserver(entries => {
-  if (libraryRetry.hidden && entries.some(entry => entry.isIntersecting)) loadLibraryPage();
+  if (entries.some(entry => entry.isIntersecting)) loadLibraryPage();
 }, { rootMargin: '0px 0px 240px 0px' });
 
 function sources() {
@@ -80,11 +83,11 @@ function showPage(name) {
   if (name === 'sources') renderSources();
 }
 
-function setSource(id, retainSearch = false) {
+function setSource(id) {
   sourceId = id;
   save('selected', id);
   categories = [];
-  openLibrary(retainSearch ? search : '');
+  openLibrary();
 }
 
 function openLibrary(keyword = '') {
@@ -96,12 +99,11 @@ function openLibrary(keyword = '') {
   resetLibrary();
 }
 
-function renderSourcePicker() {
-  const available = sources();
+function renderSourcePicker(available) {
   sourceSelect.replaceChildren(...available.map(source => new Option(source.name, source.id)));
   if (!available.some(source => source.id === sourceId)) sourceId = available[0]?.id || '';
   sourceSelect.value = sourceId;
-  byId('source-picker').hidden = !available.length;
+  byId('source-picker').hidden = Boolean(search) || !available.length;
   byId('shelf-head').hidden = !available.length && !search;
   return available.find(source => source.id === sourceId);
 }
@@ -137,7 +139,7 @@ function renderCategories() {
 function appendCards(grid, items, openCard) {
   grid.append(...items.map(item => {
     const card = button('', () => openCard(item), 'card');
-    card.setAttribute('aria-label', item.title);
+    card.setAttribute('aria-label', item.sourceName ? item.title + ' · ' + item.sourceName : item.title);
     const poster = element('div', '', 'poster');
     const title = element('strong', item.title);
     title.title = item.title;
@@ -156,6 +158,11 @@ function appendCards(grid, items, openCard) {
       poster.textContent = item.title.slice(0, 2);
     }
     body.append(title);
+    if (item.sourceName) {
+      const label = element('span', item.sourceName, 'muted');
+      label.title = item.sourceName;
+      body.append(label);
+    }
     const description = [item.metadata, item.note].filter(Boolean).join(' · ');
     if (description) body.append(element('span', description, 'muted'));
     card.append(poster, body);
@@ -179,36 +186,78 @@ function stopLibrary() {
 
 function resetLibrary() {
   stopLibrary();
-  const source = renderSourcePicker();
+  const available = sources();
+  const selected = renderSourcePicker(available);
+  const activeSources = search ? available : selected ? [selected] : [];
   libraryGrid.replaceChildren();
   libraryGrid.before(libraryFeedback);
+  libraryMore.hidden = true;
   renderCategories();
   const searchTitle = byId('shelf-title');
-  searchTitle.textContent = search ? '搜索 · ' + search : '';
+  searchTitle.textContent = search ? '全源搜索 · ' + search : '';
   searchTitle.hidden = !search;
   byId('clear-search').hidden = !search;
   window.scrollTo(0, 0);
-  if (!source) {
+  if (!activeSources.length) {
     libraryStatus.textContent = '网页片源暂未加载。';
     libraryRetry.hidden = false;
     return;
   }
-  library = { source, category, search, controller: new AbortController(), nextPage: 1, seen: new Set() };
+  library = {
+    category, search, controller: new AbortController(), seen: new Set(),
+    entries: activeSources.map(source => ({ source, nextPage: 1, state: 'ready', error: '' }))
+  };
   loadLibraryPage();
 }
 
-async function loadLibraryPage() {
+async function loadLibraryPage(state = 'ready') {
   const listing = library;
-  if (!listing || listing.loading || listing.done) return;
-  const { source, category, search, controller, nextPage: page, seen } = listing;
+  if (!listing || listing.loading) return;
+  const pending = listing.entries.filter(entry => entry.state === state);
+  if (!pending.length) return;
+
+  const { search, controller, seen } = listing;
   listing.loading = true;
   libraryObserver.disconnect();
   libraryGrid.setAttribute('aria-busy', 'true');
   if (seen.size) libraryGrid.after(libraryFeedback);
-  libraryStatus.textContent = page === 1 ? '正在加载片库…' : '正在加载更多…';
+  libraryStatus.textContent = seen.size ? '正在加载更多…' : search ? '正在搜索全部片源…' : '正在加载片库…';
   libraryRetry.hidden = true;
+  libraryMore.hidden = true;
 
-  let hasMore = false;
+  const queue = pending.values();
+  const workers = Math.min(searchConcurrency, pending.length);
+  await Promise.all(Array.from({ length: workers }, async () => {
+    for (const entry of queue) {
+      if (controller.signal.aborted) return;
+      await loadSourcePage(listing, entry);
+    }
+  }));
+  if (controller.signal.aborted) return;
+
+  listing.loading = false;
+  libraryGrid.removeAttribute('aria-busy');
+  const failed = listing.entries.filter(entry => entry.state === 'failed');
+  const hasMore = listing.entries.some(entry => entry.state === 'ready');
+  const paused = listing.entries.some(entry => entry.state === 'paused');
+  if (paused && seen.size) libraryGrid.after(libraryFeedback);
+  libraryRetry.hidden = !failed.length;
+  libraryMore.hidden = !paused;
+  if (failed.length) {
+    libraryStatus.textContent = search ? '有 ' + failed.length + ' 个片源搜索失败，可重试。' : failed[0].error;
+  } else if (seen.size || hasMore) {
+    libraryStatus.textContent = '';
+  } else if (paused) {
+    libraryStatus.textContent = '已查页面没有匹配片名，可继续加载。';
+  } else {
+    libraryStatus.textContent = search ? '所有片源均未找到匹配片名。' : '这个站点没有推荐影片。可以选分类或搜索片名。';
+  }
+  if (hasMore) libraryObserver.observe(libraryEnd);
+}
+
+async function loadSourcePage(listing, entry) {
+  const { category, search, controller, seen } = listing;
+  const { source, nextPage: page } = entry;
   try {
     let results;
     if (source.catalog) {
@@ -232,31 +281,23 @@ async function loadLibraryPage() {
     }
     const items = source.builtin && search ? matchSearch(results.items, search) : results.items;
     const unique = items.filter(item => {
-      const key = JSON.stringify([item.id, item.title, item.year]);
+      const key = JSON.stringify([source.id, item.id, item.title, item.year]);
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
-    appendCards(libraryGrid, unique, item => openTitle(source, item));
-    listing.nextPage = page + 1;
-    hasMore = page < results.pages;
-    listing.done = !hasMore;
-    libraryStatus.textContent = seen.size || hasMore ? '' : search
-      ? '这个站点没有找到匹配片名。可切换站点继续搜索。'
-      : '这个站点没有推荐影片。可以选分类或搜索片名。';
+    const cards = search ? unique.map(item => ({ ...item, sourceName: source.name })) : unique;
+    appendCards(libraryGrid, cards, item => openTitle(source, item));
+    entry.nextPage = page + 1;
+    entry.state = page >= results.pages ? 'done' : search && !unique.length ? 'paused' : 'ready';
+    entry.error = '';
   } catch (error) {
     if (controller.signal.aborted) return;
-    libraryStatus.textContent = error.name === 'TimeoutError' && source.builtin
+    entry.state = 'failed';
+    entry.error = error.name === 'TimeoutError' && source.builtin
       ? '「' + source.name + '」响应超时。其他站点仍可选择。'
       : error instanceof TypeError || error.name === 'TimeoutError'
-      ? '无法连接片源。请检查接口地址、网络和跨域访问设置。' : error.message;
-    libraryRetry.hidden = false;
-  } finally {
-    if (library === listing) {
-      listing.loading = false;
-      libraryGrid.removeAttribute('aria-busy');
-      if (hasMore) libraryObserver.observe(libraryEnd);
-    }
+      ? '无法连接片源。请检查接口地址、网络和跨域访问设置。' : error.message || '片源加载失败。';
   }
 }
 
@@ -331,6 +372,12 @@ function resetVideo() {
   playback?.controller.abort();
   clearTimeout(playback?.timer);
   playback = undefined;
+  playerQuality.textContent = '';
+  playerQuality.hidden = true;
+  unloadVideo();
+}
+
+function unloadVideo() {
   hls?.destroy();
   hls = undefined;
   video.pause();
@@ -551,16 +598,22 @@ async function isStreamPlaylist(url, signal) {
 function playbackFailed(current, message) {
   if (playback !== current || current.failed) return;
   clearTimeout(current.timer);
+  if (current.streams.length && (!current.deadline || Date.now() < current.deadline)) {
+    if (current.ready && Number.isFinite(video.currentTime) && video.currentTime > 0) current.resume = video.currentTime;
+    void loadVideoStream(current, current.streams.shift(), true);
+    return;
+  }
   current.failed = true;
   current.onFailure(message);
 }
 
-function requestPlay(current) {
+function requestPlay(current, attempt) {
   video.play().catch(error => {
-    if (playback !== current || current.failed) return;
+    if (playback !== current || current.attempt !== attempt || current.failed) return;
     if (error.name === 'NotAllowedError') {
       clearTimeout(current.timer);
-      showPlayerActions('浏览器暂停了自动播放。', button('播放', () => requestPlay(current), 'primary'));
+      current.deadline = undefined;
+      showPlayerActions('浏览器暂停了自动播放。', button('播放', () => requestPlay(current, attempt), 'primary'));
     } else if (error.name !== 'AbortError') {
       playbackFailed(current, '视频无法起播。可以重试或更换线路。');
     }
@@ -600,7 +653,7 @@ async function waitForQuarkLogin(selection, signal) {
 
 async function startVideo(item, onFailure) {
   resetVideo();
-  let url = httpUrl(item.url);
+  const url = httpUrl(item.url);
   if (!url) {
     onFailure('这个播放地址不可用。');
     return;
@@ -609,12 +662,15 @@ async function startVideo(item, onFailure) {
     (!item.sourceId || sameEpisode(entry, item)));
   const resume = saved && (saved.duration <= 0 || saved.position < saved.duration - 2) ? saved.position : 0;
   const controller = new AbortController();
-  const current = playback = { item, resume, onFailure, controller, ready: false, failed: false };
   const signal = AbortSignal.any([playerRequest.signal, controller.signal]);
+  const cloud = url.origin === location.origin && url.pathname.startsWith('/media/huajuan/');
+  const current = playback = {
+    item, resume, onFailure, controller, signal, cloud, ready: false, failed: false, attempt: 0, streams: []
+  };
   lastSaved = 0;
-  const cloudTranscode = url.origin === location.origin && url.pathname.startsWith('/media/huajuan/');
   try {
-    if (cloudTranscode && url.pathname.startsWith('/media/huajuan/flower-media/')) {
+    let stream = { url };
+    if (cloud && url.pathname.startsWith('/media/huajuan/flower-media/')) {
       showPlayerActions('正在检查夸克网盘。首次播放会转存所选剧集…');
       const selection = { path: url.pathname };
       let prepared = await postFlower('/flower/prepare', selection, signal, 90000);
@@ -626,22 +682,52 @@ async function startVideo(item, onFailure) {
       }
       if (!prepared.response.ok) throw new Error(prepared.result.message || '夸克暂时未能准备播放。');
       if (playback !== current || current.failed) return;
-      url = new URL(prepared.result.path, location.origin);
+      const choices = Array.isArray(prepared.result.streams) ? prepared.result.streams : [{ path: prepared.result.path }];
+      current.streams = choices.flatMap(choice => {
+        const address = httpUrl(choice.path, location.origin);
+        if (!address || address.origin !== location.origin || !address.pathname.startsWith('/media/huajuan/flower-media/')) return [];
+        const playlist = /\.m3u8$/i.test(address.pathname);
+        if (!playlist && choice.type && !video.canPlayType(choice.type)) return [];
+        return [{ url: address, playlist, label: choice.label, original: choice.original === true }];
+      });
+      stream = current.streams.shift();
+      if (!stream) throw new Error('当前浏览器没有可用的夸克播放格式。');
     }
-    showPlayerActions('正在加载视频…');
-    current.timer = setTimeout(() => playbackFailed(current, '视频加载超时。可以重试或更换线路。'), cloudTranscode ? 38000 : 22000);
-    const isHls = /\.m3u8(?:$|[/?])/i.test(url.pathname) ||
-      await isStreamPlaylist(url, signal);
-    if (playback !== current || current.failed) return;
+    await loadVideoStream(current, stream);
+  } catch (error) {
+    playbackFailed(current, error.message);
+  }
+}
+
+async function loadVideoStream(current, stream, fallback = false) {
+  const { url } = stream;
+  const attempt = ++current.attempt;
+  const isCurrent = () => playback === current && !current.failed && current.attempt === attempt;
+  if (fallback) {
+    current.ready = current.played = false;
+    unloadVideo();
+  }
+  current.stream = stream;
+  playerQuality.textContent = stream.label || '';
+  playerQuality.hidden = !stream.label;
+  showPlayerActions(fallback ? '正在切换到' + stream.label + '…' : '正在加载视频…');
+  current.deadline ??= Date.now() + 60000;
+  const wait = stream.original && current.streams.length ? 20000 : current.cloud ? 38000 : 22000;
+  current.timer = setTimeout(() => {
+    if (isCurrent()) playbackFailed(current, '视频加载超时。可以重试或更换线路。');
+  }, Math.min(wait, current.deadline - Date.now()));
+  try {
+    const isHls = stream.playlist ?? (/\.m3u8(?:$|[/?])/i.test(url.pathname) || await isStreamPlaylist(url, current.signal));
+    if (!isCurrent()) return;
     if (isHls) {
       const nativeHls = video.canPlayType('application/vnd.apple.mpegurl');
       // Native HLS is the fallback on browsers without standard Media Source, including iOS.
       const Hls = window.MediaSource || !nativeHls ? (await import('./hls.js')).default : null;
-      if (playback !== current || current.failed) return;
+      if (!isCurrent()) return;
       if (Hls?.isSupported()) {
         hls = new Hls({ enableWorker: false, preferManagedMediaSource: false });
         hls.on(Hls.Events.ERROR, (_, error) => {
-          if (error.fatal) playbackFailed(current, '这条视频线路加载失败。可以重试或更换线路。');
+          if (isCurrent() && error.fatal) playbackFailed(current, '这条视频线路加载失败。可以重试或更换线路。');
         });
         hls.loadSource(url.href);
         hls.attachMedia(video);
@@ -653,9 +739,9 @@ async function startVideo(item, onFailure) {
     } else {
       video.src = url.href;
     }
-    requestPlay(current);
+    requestPlay(current, attempt);
   } catch (error) {
-    playbackFailed(current, error.message);
+    if (isCurrent()) playbackFailed(current, error.message);
   }
 }
 
@@ -669,8 +755,20 @@ video.addEventListener('loadedmetadata', () => {
 video.addEventListener('playing', () => {
   if (!playback) return;
   clearTimeout(playback.timer);
+  playback.timer = playback.deadline = undefined;
+  playback.played = true;
   playback.failed = false;
   showPlayerActions('');
+});
+video.addEventListener('waiting', () => {
+  const current = playback;
+  if (!current?.played || !current.stream.original || current.timer || video.paused) return;
+  current.timer = setTimeout(() => playbackFailed(current, '原画持续缓冲。可以重试或更换线路。'), 18000);
+});
+video.addEventListener('pause', () => {
+  if (!playback?.played) return;
+  clearTimeout(playback.timer);
+  playback.timer = undefined;
 });
 video.addEventListener('error', () => {
   if (playback && video.error) playbackFailed(playback, '视频无法播放。可以重试或更换线路。');
@@ -696,7 +794,7 @@ for (const control of document.querySelectorAll('[data-page]')) {
 for (const close of document.querySelectorAll('[data-close]')) {
   close.addEventListener('click', () => close.closest('dialog').close());
 }
-sourceSelect.addEventListener('change', () => setSource(sourceSelect.value, true));
+sourceSelect.addEventListener('change', () => setSource(sourceSelect.value));
 byId('clear-search').addEventListener('click', () => openLibrary());
 byId('search').addEventListener('submit', event => {
   event.preventDefault();
@@ -759,7 +857,8 @@ byId('source-file').addEventListener('change', async event => {
     sourceStatus.textContent = '无法读取这个 JSON 文件，请检查格式。';
   }
 });
-libraryRetry.addEventListener('click', () => library ? loadLibraryPage() : loadSources());
+libraryRetry.addEventListener('click', () => library ? loadLibraryPage('failed') : loadSources());
+libraryMore.addEventListener('click', () => loadLibraryPage('paused'));
 
 async function loadSources() {
   try {

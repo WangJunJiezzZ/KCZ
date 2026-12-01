@@ -3,12 +3,12 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { isBridgeMediaPath } from './quark-flower-bridge.mjs';
 
 const token = (await readFile(process.env.KCZ_FLOWER_BRIDGE_TOKEN_FILE, 'utf8')).trim();
 if (!/^[a-zA-Z0-9_-]{43}$/.test(token)) throw new Error('The Flower bridge token is invalid');
 const auth = Buffer.from('Bearer ' + token);
 const upstream = 'http://127.0.0.1:8768';
-const mediaPath = /^\/(?:flower-(?:4k|super)\.mp4|flower-media\/[a-f0-9]{32}\/(?:4k|super)\.mp4)$/;
 
 const server = createServer(async (request, response) => {
   if (request.headers.host !== '127.0.0.1:8768') {
@@ -22,7 +22,7 @@ const server = createServer(async (request, response) => {
   }
   const address = new URL(request.url, upstream);
   const prepare = request.method === 'POST' && address.pathname === '/flower-prepare';
-  const media = ['GET', 'HEAD'].includes(request.method) && mediaPath.test(address.pathname);
+  const media = ['GET', 'HEAD'].includes(request.method) && isBridgeMediaPath(address.pathname);
   const catalog = request.method === 'GET' && ['/catalog/flower', '/catalog/flower-test'].includes(address.pathname);
   if (address.origin !== upstream || (!prepare && !media && !catalog)) {
     response.writeHead(404).end();

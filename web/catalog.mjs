@@ -1,6 +1,7 @@
 const providers = {
   ruyi: {
-    url: 'https://cj.rycjapi.com/api.php/provide/vod/from/rym3u8/',
+    url: 'https://cj.rytvapi.com/api.php/provide/vod/from/rym3u8/',
+    retryUrl: 'https://cj.rycjapi.com/api.php/provide/vod/from/rym3u8/',
     flag: 'rym3u8'
   },
   feifan: {
@@ -18,7 +19,8 @@ const providers = {
     flag: 'hnm3u8'
   },
   s360: {
-    url: 'https://360zy.com/api.php/provide/vod/',
+    url: 'https://360zyzz.com/api.php/provide/vod/',
+    retryUrl: 'https://360zy.com/api.php/provide/vod/',
     flag: '360zy'
   },
   jinying: {
@@ -37,7 +39,8 @@ const providers = {
 };
 const homeCache = new Map();
 const kuaiche4k = {
-  url: 'https://caiji.kuaichezy.org/api.php/provide/vod/',
+  url: 'https://www.kuaichezy.com/api.php/provide/vod/',
+  retryUrl: 'https://caiji.kuaichezy.org/api.php/provide/vod/',
   flag: 'kcm3u8',
   category: '62'
 };
@@ -116,7 +119,7 @@ function cacheKuaiche(cache, key, load) {
 
 function kuaichePage(page) {
   return cacheKuaiche(kuaichePages, page, () =>
-    fetchProvider(kuaiche4k.url, { ac: 'detail', t: kuaiche4k.category, pg: page }));
+    fetchCatalog(kuaiche4k, { ac: 'detail', t: kuaiche4k.category, pg: page }));
 }
 
 async function inBatches(items, size, visit) {

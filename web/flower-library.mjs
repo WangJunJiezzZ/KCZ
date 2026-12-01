@@ -62,7 +62,7 @@ function picture(value) {
   }
 }
 
-export function createFlowerLibrary({ cliPath, cwd, findTarget, findFile, existingSample, resolveCloud }) {
+export function createFlowerLibrary({ cliPath, cwd, findTarget, findFile, existingSample = {}, resolveCloud, shareReader }) {
   const selections = new Map();
   const pending = new Map();
   const uncertainTransfers = new Map();
@@ -115,25 +115,26 @@ export function createFlowerLibrary({ cliPath, cwd, findTarget, findFile, existi
     const list = async args => {
       const files = [];
       for (let pg = 1; ; pg++) {
-        const detail = await cli([...args, '--url', link, '--page', String(pg), '--size', '50']);
+        const detail = shareReader ? await shareReader({ link, parent: args[2], page: pg, size: 50 })
+          : await cli([...args, '--url', link, '--page', String(pg), '--size', '50']);
         const batch = Array.isArray(detail.files) ? detail.files : [];
         files.push(...batch);
         if (batch.length < 50 || files.length >= Number(detail.file_count)) return files;
       }
     };
-    function videosFrom(entries, hint) {
+    function videosFrom(entries, hint, parent) {
       return entries.flatMap(file => {
         if (!fidPattern.test(file.fid) || !videoFile.test(file.filename || '') || !Number.isSafeInteger(Number(file.size)) ||
             Number(file.size) <= 0) return [];
         const foundSeason = seasonNumber(file.filename) || hint;
         if (season && foundSeason && foundSeason !== season) return [];
-        return [{ fid: file.fid, name: file.filename, size: Number(file.size), number: episodeNumber(file.filename) }];
+        return [{ fid: file.fid, name: file.filename, size: Number(file.size), number: episodeNumber(file.filename), parent }];
       });
     }
     const walk = async (parent, depth, hint) => {
       const entries = await list(['share-detail', '--pdir-fid', parent]);
       const folders = entries.filter(file => String(file.file_type) === '0' && fidPattern.test(file.fid));
-      const videos = videosFrom(entries, hint);
+      const videos = videosFrom(entries, hint, parent);
       if (depth >= 3) return videos;
       for (const folder of folders) {
         const folderSeason = seasonNumber(folder.filename) || hint;
@@ -143,7 +144,7 @@ export function createFlowerLibrary({ cliPath, cwd, findTarget, findFile, existi
       return videos;
     };
     return cached('share:' + link + ':' + season, async () => {
-      if (season && link === shareUrl(existingSample.share) && season === seasonNumber(existingSample.filename)) {
+      if (!shareReader && season && link === shareUrl(existingSample.share) && season === seasonNumber(existingSample.filename)) {
         const term = 'S' + String(season).padStart(2, '0');
         const files = await list(['share-search', '--keyword', term]).catch(() => []);
         const verified = videosFrom(files, 0).filter(file => seasonNumber(file.name) === season && file.number);
@@ -276,5 +277,5 @@ export function createFlowerLibrary({ cliPath, cwd, findTarget, findFile, existi
     return { quality, path: '/flower-media/' + key + '/' + quality + '.mp4' };
   }
 
-  return { catalog, prepare };
+  return { catalog, prepare, selection: key => selections.get(key) };
 }

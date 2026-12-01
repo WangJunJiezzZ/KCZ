@@ -328,6 +328,7 @@ function renderHistory() {
 
 function resetVideo() {
   saveProgress(true);
+  playback?.controller.abort();
   clearTimeout(playback?.timer);
   playback = undefined;
   hls?.destroy();
@@ -566,6 +567,37 @@ function requestPlay(current) {
   });
 }
 
+async function postFlower(path, body, signal, timeout = 12000) {
+  const response = await fetch(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body), signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)])
+  });
+  const result = await response.json();
+  return { response, result };
+}
+
+async function waitForQuarkLogin(selection, signal) {
+  showPlayerActions('正在获取夸克登录二维码…');
+  const { response, result } = await postFlower('/flower/qr/start', selection, signal);
+  if (!response.ok) throw new Error(result.message || '获取二维码失败，请重试。');
+  if (result.status === 'ready') return;
+  signal.throwIfAborted();
+  const image = document.createElement('img');
+  image.src = result.image;
+  image.alt = '夸克登录二维码';
+  image.className = 'quark-login-qr';
+  showPlayerActions('请用夸克 App 扫码并确认。首次播放会把所选视频转存到你的 Wexfnw 文件夹。', image);
+  for (;;) {
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    signal.throwIfAborted();
+    const check = await postFlower('/flower/qr/status', {}, signal);
+    if (!check.response.ok) throw new Error(check.result.message || '扫码暂时失败，请重试。');
+    if (check.result.status === 'ready') return;
+    if (check.result.status === 'expired') throw new Error('二维码已过期，点「重试」重新生成。');
+    if (check.result.status === 'scanned') playerStatus.textContent = '已扫码，请在夸克 App 确认登录。';
+  }
+}
+
 async function startVideo(item, onFailure) {
   resetVideo();
   let url = httpUrl(item.url);
@@ -576,26 +608,30 @@ async function startVideo(item, onFailure) {
   const saved = history.find(entry => rememberKey(entry) === rememberKey(item) &&
     (!item.sourceId || sameEpisode(entry, item)));
   const resume = saved && (saved.duration <= 0 || saved.position < saved.duration - 2) ? saved.position : 0;
-  const current = playback = { item, resume, onFailure, ready: false, failed: false };
+  const controller = new AbortController();
+  const current = playback = { item, resume, onFailure, controller, ready: false, failed: false };
+  const signal = AbortSignal.any([playerRequest.signal, controller.signal]);
   lastSaved = 0;
   const cloudTranscode = url.origin === location.origin && url.pathname.startsWith('/media/huajuan/');
   try {
     if (cloudTranscode && url.pathname.startsWith('/media/huajuan/flower-media/')) {
       showPlayerActions('正在检查夸克网盘。首次播放会转存所选剧集…');
-      const reply = await fetch('/flower/prepare', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: url.pathname }),
-        signal: AbortSignal.any([playerRequest.signal, AbortSignal.timeout(90000)])
-      });
-      const result = await reply.json();
-      if (!reply.ok) throw new Error(result.message || '夸克暂时未能准备播放。');
+      const selection = { path: url.pathname };
+      let prepared = await postFlower('/flower/prepare', selection, signal, 90000);
+      if (prepared.response.status === 401 && prepared.result.code === 'quark_login') {
+        await waitForQuarkLogin(selection, signal);
+        signal.throwIfAborted();
+        showPlayerActions('夸克已登录，正在准备播放…');
+        prepared = await postFlower('/flower/prepare', selection, signal, 90000);
+      }
+      if (!prepared.response.ok) throw new Error(prepared.result.message || '夸克暂时未能准备播放。');
       if (playback !== current || current.failed) return;
-      url = new URL(result.path, location.origin);
+      url = new URL(prepared.result.path, location.origin);
     }
     showPlayerActions('正在加载视频…');
     current.timer = setTimeout(() => playbackFailed(current, '视频加载超时。可以重试或更换线路。'), cloudTranscode ? 38000 : 22000);
     const isHls = /\.m3u8(?:$|[/?])/i.test(url.pathname) ||
-      await isStreamPlaylist(url, playerRequest.signal);
+      await isStreamPlaylist(url, signal);
     if (playback !== current || current.failed) return;
     if (isHls) {
       const nativeHls = video.canPlayType('application/vnd.apple.mpegurl');

@@ -157,6 +157,7 @@ dialog::backdrop { background: #050407c9; }
 video { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: 62dvh; background: #000; border-radius: .55rem; }
 .player-tools, .episode-step, .player-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
 .player-tools, .player-actions, #player-summary { margin-top: .8rem; }
+.quark-login-qr { display: block; width: min(240px, 100%); height: auto; margin-inline: auto; border-radius: .4rem; }
 .player-tools label { margin-left: auto; }
 #episodes h3 { font-size: 1rem; margin: .85rem 0 .4rem; overflow-wrap: anywhere; }
 .episode-list button { min-width: 3.1rem; max-width: 100%; overflow-wrap: anywhere; }

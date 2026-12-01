@@ -117,7 +117,7 @@ export function readResult(data, base) {
 export async function fetchCatalog(source, params = {}, signal) {
   const url = new URL(source.url);
   for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
-  const response = await fetch(url, { credentials: 'omit', signal });
+  const response = await fetch(url, { credentials: source.builtin ? 'same-origin' : 'omit', signal });
   if (!response.ok) {
     const details = source.builtin ? await response.json().catch(() => null) : null;
     throw new Error(details?.message || '片源返回 HTTP ' + response.status + '。');

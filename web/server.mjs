@@ -5,7 +5,7 @@ import { extname, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { getCatalog } from './catalog.mjs';
-import { flowerCatalog, flowerSource, prepareFlowerSelection, serveFlowerMedia } from './flower.mjs';
+import { flowerActions, flowerCatalog, flowerSource, handleFlowerAction, serveFlowerMedia } from './flower.mjs';
 
 const port = Number(process.env.KCZ_WEB_PORT || 8765);
 const root = fileURLToPath(new URL('./dist', import.meta.url));
@@ -44,9 +44,10 @@ const server = createServer(async (incoming, response) => {
     error(response, 403, '此网页服务仅供本机访问。');
     return;
   }
-  if (incoming.method === 'POST' && incoming.url === '/flower/prepare') {
-    await prepareFlowerSelection(incoming, response).catch(() => {
-      if (!response.destroyed) error(response, 502, '花卷暂时未能准备播放。');
+  if (incoming.method === 'POST' && flowerActions.has(incoming.url)) {
+    await handleFlowerAction(incoming, response).catch(() => {
+      const message = incoming.url === '/flower/prepare' ? '花卷暂时未能准备播放。' : '夸克扫码暂时不可用，请重试。';
+      if (!response.destroyed) error(response, 502, message);
     });
     return;
   }

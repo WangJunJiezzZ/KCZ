@@ -1,24 +1,40 @@
+import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { prepareVisitorFlower, serveVisitorMedia, startVisitorQr, visitorCatalog, visitorQrStatus } from './flower-visitor.mjs';
 
+const visitorMode = process.env.KCZ_FLOWER_MODE === 'visitor';
 const bridgePort = Number(process.env.KCZ_FLOWER_BRIDGE_PORT);
-const bridgeOrigin = Number.isInteger(bridgePort) && bridgePort > 0 && bridgePort < 65536
+const bridgeOrigin = !visitorMode && Number.isInteger(bridgePort) && bridgePort > 0 && bridgePort < 65536
   ? 'http://127.0.0.1:' + bridgePort
   : '';
 const mediaRoute = /^\/(?:flower-(?:4k|super)\.mp4|flower-media\/[a-zA-Z0-9_-]+\/(?:4k|super)\.mp4)$/;
 const playerPrefix = '/media/huajuan';
+const externalOrigin = process.env.KCZ_FLOWER_HTTPS_ORIGIN || '';
+const bridgeTokenFile = bridgeOrigin && process.env.KCZ_FLOWER_BRIDGE_TOKEN_FILE;
+const bridgeToken = bridgeTokenFile ? readFileSync(bridgeTokenFile, 'utf8').trim() : '';
+if (bridgeTokenFile && !/^[a-zA-Z0-9_-]{43}$/.test(bridgeToken)) {
+  throw new Error('The Flower bridge token is invalid');
+}
+const bridgeHeaders = bridgeToken ? { Authorization: 'Bearer ' + bridgeToken } : {};
 
-export const flowerSource = bridgeOrigin ? {
+if (externalOrigin && !/^https:\/\/[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(externalOrigin)) {
+  throw new Error('KCZ_FLOWER_HTTPS_ORIGIN must be an HTTPS origin');
+}
+if (visitorMode && !externalOrigin) throw new Error('Flower visitor mode requires an HTTPS origin');
+
+export const flowerSource = visitorMode || bridgeOrigin ? {
   name: '花卷 4K', type: 1, api: './catalog/huajuan'
 } : null;
 
 function localPlaylist(value) {
+  const origin = bridgeOrigin || 'http://127.0.0.1';
   return String(value ?? '').split('#').flatMap(part => {
     const [label, address] = part.split('$');
     if (!label || !address) return [];
     try {
-      const media = new URL(address, bridgeOrigin);
-      return media.origin === bridgeOrigin && mediaRoute.test(media.pathname)
+      const media = new URL(address, origin);
+      return media.origin === origin && mediaRoute.test(media.pathname)
         ? [label + '$' + playerPrefix + media.pathname]
         : [];
     } catch {
@@ -28,12 +44,7 @@ function localPlaylist(value) {
 }
 
 export async function flowerCatalog(query) {
-  const legacy = query.get('ids') === '8';
-  const upstream = await fetch(bridgeOrigin + (legacy ? '/catalog/flower-test' : '/catalog/flower?' + query), {
-    signal: AbortSignal.timeout(69000), redirect: 'error'
-  });
-  if (!upstream.ok) throw new Error('Flower catalog unavailable');
-  const result = await upstream.json();
+  const result = visitorMode ? await visitorCatalog(query) : await bridgeCatalog(query);
   if (!Array.isArray(result.list)) throw new Error('Invalid Flower catalog');
   const matches = result.list.flatMap(item => {
     if (typeof item?.vod_name !== 'string') return [];
@@ -55,11 +66,25 @@ export async function flowerCatalog(query) {
   };
 }
 
-export async function prepareFlowerSelection(incoming, response) {
+async function bridgeCatalog(query) {
+  const legacy = query.get('ids') === '8';
+  const upstream = await fetch(bridgeOrigin + (legacy ? '/catalog/flower-test' : '/catalog/flower?' + query), {
+    headers: bridgeHeaders, signal: AbortSignal.timeout(69000), redirect: 'error'
+  });
+  if (!upstream.ok) throw new Error('Flower catalog unavailable');
+  return upstream.json();
+}
+
+export const flowerActions = new Set(['/flower/prepare', '/flower/qr/start', '/flower/qr/status']);
+
+export async function handleFlowerAction(incoming, response) {
   const reject = (status, message) => response.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
   }).end(JSON.stringify({ message }));
-  if (!flowerSource || incoming.headers.origin !== 'http://' + incoming.headers.host ||
+  const origin = incoming.headers.origin;
+  const authorizedOrigin = (!visitorMode && origin === 'http://' + incoming.headers.host) ||
+    (externalOrigin && origin === externalOrigin && incoming.headers['x-forwarded-proto'] === 'https');
+  if (!flowerSource || !authorizedOrigin ||
       incoming.headers['sec-fetch-site'] !== 'same-origin' || incoming.headers['content-type'] !== 'application/json') {
     return reject(403, '请从花卷选集弹窗开始播放。');
   }
@@ -70,10 +95,14 @@ export async function prepareFlowerSelection(incoming, response) {
   }
   let selection;
   try { selection = JSON.parse(body); } catch { return reject(400, '选集参数无效。'); }
+  if (incoming.url !== '/flower/prepare' && !visitorMode) return reject(404, '夸克扫码入口未启用。');
+  if (incoming.url === '/flower/qr/status') return visitorQrStatus(incoming, response);
   const match = /^\/media\/huajuan\/flower-media\/([a-f0-9]{32})\/(4k|super)\.mp4$/.exec(selection?.path || '');
   if (!match) return reject(400, '选集参数无效。');
+  if (incoming.url === '/flower/qr/start') return startVisitorQr(incoming, response, match[1]);
+  if (visitorMode) return prepareVisitorFlower(incoming, response, match[1], match[2]);
   const reply = await fetch(bridgeOrigin + '/flower-prepare', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: { ...bridgeHeaders, 'Content-Type': 'application/json' },
     body: JSON.stringify({ key: match[1], quality: match[2] }),
     redirect: 'error', signal: AbortSignal.timeout(85000)
   });
@@ -88,6 +117,7 @@ export async function prepareFlowerSelection(incoming, response) {
 
 export async function serveFlowerMedia(incoming, response, path) {
   const upstreamPath = path.slice(playerPrefix.length);
+  if (visitorMode) return serveVisitorMedia(incoming, response, upstreamPath);
   if (!flowerSource || !mediaRoute.test(upstreamPath)) {
     response.writeHead(404).end();
     return;
@@ -105,7 +135,7 @@ export async function serveFlowerMedia(incoming, response, path) {
   try {
     media = await fetch(bridgeOrigin + upstreamPath, {
       method: incoming.method,
-      headers: range ? { Range: range } : {},
+      headers: range ? { ...bridgeHeaders, Range: range } : bridgeHeaders,
       redirect: 'error', signal: controller.signal
     });
   } finally {

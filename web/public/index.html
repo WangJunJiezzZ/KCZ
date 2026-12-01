@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="看锤子网页端，浏览片库、播放视频和继续观看。">
+  <title>看锤子</title>
+  <link rel="icon" href="logo.png">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <button class="brand" data-page="library">
+        <img src="logo.png" alt="" width="42" height="42">
+        <span>看锤子</span>
+      </button>
+      <nav aria-label="主导航">
+        <button data-page="library" aria-current="page">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14m10-14v14M3 10h4m10 0h4M3 14h4m10 0h4"/></svg>片库
+        </button>
+        <button data-page="history">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7v5h5m-5 0a9 9 0 1 1 2.6 6.4M12 7v5l3 2"/></svg>最近观看
+        </button>
+        <button data-page="sources">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16M9 5v4m6 1v4m-5 1v4"/></svg>片源
+        </button>
+      </nav>
+    </aside>
+
+    <main>
+      <header class="topbar">
+        <h1 id="page-title">片库</h1>
+        <form id="search" role="search">
+          <label class="sr-only" for="query">搜索片名</label>
+          <input id="query" type="search" maxlength="100" placeholder="搜索片名">
+          <button type="submit">搜索</button>
+        </form>
+        <button id="direct-button" class="secondary">播放地址</button>
+      </header>
+
+      <section id="library" aria-label="片库">
+        <div id="shelf-head" class="shelf-head" hidden>
+          <h2 id="shelf-title" hidden></h2>
+          <button id="clear-search" class="secondary" type="button" hidden>返回全部</button>
+          <label id="source-picker" hidden>片源 <select id="source-select"></select></label>
+        </div>
+        <div id="categories" class="categories" aria-label="分类"></div>
+        <div id="library-feedback" class="catalog-feedback">
+          <p id="library-status" class="status" role="status">正在加载片库…</p>
+          <button id="library-retry" type="button" hidden>重试</button>
+        </div>
+        <div id="library-grid" class="grid"></div>
+        <div id="library-end" aria-hidden="true"></div>
+      </section>
+
+      <section id="history" aria-label="最近观看" hidden>
+        <p id="history-status" class="status">播放后，观看记录会保存在当前浏览器。</p>
+        <div id="history-grid" class="grid"></div>
+      </section>
+
+      <section id="sources" aria-label="片源" hidden>
+        <ul id="source-list" class="source-list"></ul>
+        <div class="source-panel">
+          <h2>网页片源</h2>
+          <p class="muted">支持允许浏览器跨域访问的 TVBox type 0（XML）和 type 1（JSON）采集接口。</p>
+          <form id="add-source" class="stack">
+            <label>片源名称<input name="name" maxlength="48" placeholder="例如，我的片库" required></label>
+            <label>采集接口<input name="url" type="url" placeholder="https://example.com/api.php/provide/vod/" required></label>
+            <label>接口格式<select name="type"><option value="1">JSON（type 1）</option><option value="0">XML（type 0）</option></select></label>
+            <button class="primary" type="submit">添加接口</button>
+          </form>
+        </div>
+        <div class="source-panel">
+          <h2>导入片单或配置</h2>
+          <p class="muted">支持包含 <code>sites</code> 或 <code>list</code> 的 JSON 文件。</p>
+          <input type="file" id="source-file" accept=".json,application/json" aria-label="选择 JSON 文件">
+        </div>
+        <p id="source-status" class="status" role="status"></p>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="direct-dialog" aria-labelledby="direct-title">
+    <div class="dialog-head">
+      <h2 id="direct-title">播放地址</h2>
+      <button data-close aria-label="关闭">关闭</button>
+    </div>
+    <form id="direct-form" class="stack">
+      <label>视频地址<input name="url" type="url" placeholder="https://example.com/video.m3u8" required></label>
+      <label>片名 <span class="muted">（选填）</span><input name="name" maxlength="100"></label>
+      <p id="direct-status" class="status" role="status"></p>
+      <button class="primary" type="submit">播放</button>
+    </form>
+  </dialog>
+
+  <dialog id="player-dialog" aria-labelledby="player-title">
+    <div class="dialog-head">
+      <h2 id="player-title"></h2>
+      <button data-close aria-label="关闭播放器">关闭</button>
+    </div>
+    <video id="video" controls playsinline preload="metadata" hidden></video>
+    <div id="player-tools" class="player-tools" hidden>
+      <div id="episode-step" class="episode-step" hidden>
+        <button id="previous-episode" type="button">上一集</button>
+        <button id="next-episode" type="button">下一集</button>
+      </div>
+      <label>倍速 <select id="speed">
+        <option value="0.5">0.5×</option><option value="0.75">0.75×</option>
+        <option value="1" selected>1×</option><option value="1.25">1.25×</option>
+        <option value="1.5">1.5×</option><option value="2">2×</option>
+      </select></label>
+    </div>
+    <p id="player-status" class="status" role="status"></p>
+    <div id="player-actions" class="player-actions" aria-label="播放操作" hidden></div>
+    <div id="episodes"></div>
+    <details id="player-summary" hidden>
+      <summary>影片简介</summary>
+      <p id="player-note" class="muted"></p>
+    </details>
+  </dialog>
+</body>
+</html>

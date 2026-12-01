@@ -1,0 +1,13 @@
+{
+  "sites": [
+    { "name": "如意", "type": 1, "api": "./catalog/ruyi" },
+    { "name": "非凡", "type": 1, "api": "./catalog/feifan" },
+    { "name": "暴风", "type": 1, "api": "./catalog/baofeng" },
+    { "name": "红牛", "type": 1, "api": "./catalog/hongniu" },
+    { "name": "360", "type": 1, "api": "./catalog/s360" },
+    { "name": "金鹰", "type": 1, "api": "./catalog/jinying" },
+    { "name": "无尽", "type": 1, "api": "./catalog/wujin" },
+    { "name": "奇艺采集", "type": 1, "api": "./catalog/qiyi" },
+    { "name": "快车 4K", "type": 1, "api": "./catalog/kuaiche4k" }
+  ]
+}

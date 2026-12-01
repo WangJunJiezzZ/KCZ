@@ -78,6 +78,7 @@ import com.fongmi.android.tv.ui.custom.Billboard;
 import com.fongmi.android.tv.ui.custom.CustomRowPresenter;
 import com.fongmi.android.tv.ui.custom.CustomSelector;
 import com.fongmi.android.tv.ui.custom.CustomTitleView;
+import com.fongmi.android.tv.ui.custom.StartupVideo;
 import com.fongmi.android.tv.ui.dialog.SiteDialog;
 import com.fongmi.android.tv.ui.presenter.FuncPresenter;
 import com.fongmi.android.tv.ui.presenter.HeaderPresenter;
@@ -131,6 +132,8 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     private Billboard mBillboard;
     private volatile int mRowsToken;
     private boolean mRailExpanded;
+    private boolean mStartupFinished;
+    private boolean mBootLive;
     private Result mResult;
     private Clock mClock;
 
@@ -157,6 +160,19 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     protected void onCreate(Bundle savedInstanceState) {
         SplashScreen.installSplashScreen(this);
         super.onCreate(savedInstanceState);
+        StartupVideo.play(this, mBinding.getRoot(), savedInstanceState, () -> {
+            mStartupFinished = true;
+            PermissionUtil.requestNotify(this);
+            initConfig();
+            Updater.create().start(this);
+            if (mBootLive) LiveActivity.start(this);
+        });
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        outState.putBoolean(StartupVideo.PENDING, !mStartupFinished);
+        super.onSaveInstanceState(outState);
     }
 
     @Override
@@ -164,14 +180,11 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         mResult = Result.empty();
         mClock = Clock.create(mBinding.clock);
         mBinding.progressLayout.showProgress();
-        PermissionUtil.requestNotify(this);
         DLNARendererService.start(this);
-        Updater.create().start(this);
         mBillboard = new Billboard(this, mBinding.backdrop, mBinding.keyart, (View) mBinding.billTitle.getParent(), mBinding.kicker, mBinding.billTitle, mBinding.billMeta, mBinding.billDesc);
         setRecyclerView();
         setViewModel();
         setAdapter();
-        initConfig();
         setTitle();
         setLogo();
     }
@@ -561,6 +574,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     private void setFunc() {
         List<Func> items = new ArrayList<>();
         items.add(Func.create(R.string.home_vod));
+        items.add(Func.create(R.string.home_history));
         if (LiveConfig.hasUrl()) items.add(Func.create(R.string.home_live));
         items.add(Func.create(R.string.home_search));
         items.add(Func.create(R.string.home_keep));
@@ -620,7 +634,8 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
                 setFunc();
                 break;
             case BOOT:
-                LiveActivity.start(this);
+                if (mStartupFinished) LiveActivity.start(this);
+                else mBootLive = true;
                 break;
         }
     }
@@ -681,6 +696,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     public void onItemClick(Func item) {
         mBackToContent = true;
         if (item.getResId() == R.string.home_vod) LibraryActivity.start(this, getHome().getKey(), mResult, null);
+        else if (item.getResId() == R.string.home_history) RecentActivity.start(this);
         else if (item.getResId() == R.string.home_live) LiveActivity.start(this);
         else if (item.getResId() == R.string.home_keep) KeepActivity.start(this);
         else if (item.getResId() == R.string.home_push) PushActivity.start(this);

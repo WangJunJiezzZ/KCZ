@@ -111,6 +111,14 @@ public final class SpeedSettingDialog {
         }
 
         @Override
+        public void onStart() {
+            super.onStart();
+            if (Util.isLeanback()) binding.getRoot().post(() -> {
+                if (panel != null) panel.focusSelectedPreset();
+            });
+        }
+
+        @Override
         public void onDestroyView() {
             if (panel != null) panel.release();
             panel = null;

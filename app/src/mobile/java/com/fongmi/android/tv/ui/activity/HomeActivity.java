@@ -36,6 +36,7 @@ import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.service.PlaybackService;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.custom.FragmentStateManager;
+import com.fongmi.android.tv.ui.custom.StartupVideo;
 import com.fongmi.android.tv.ui.fragment.SettingDanmakuFragment;
 import com.fongmi.android.tv.ui.fragment.SettingDecodeFragment;
 import com.fongmi.android.tv.ui.fragment.SettingFragment;
@@ -58,6 +59,8 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     private FragmentStateManager mManager;
     private ActivityHomeBinding mBinding;
     private int windowWidth;
+    private boolean startupFinished;
+    private boolean recreateAfterStartup;
 
     @Override
     protected ViewBinding getBinding() {
@@ -74,17 +77,30 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     protected void onCreate(Bundle savedInstanceState) {
         SplashScreen.installSplashScreen(this);
         super.onCreate(savedInstanceState);
+        StartupVideo.play(this, mBinding.getRoot(), savedInstanceState, () -> {
+            startupFinished = true;
+            if (recreateAfterStartup) {
+                recreate();
+                return;
+            }
+            PermissionUtil.requestNotify(this);
+            if (savedInstanceState == null || VodConfig.get().getHome().getKey().isEmpty()) initConfig();
+            else setNavigation();
+            Updater.create().start(this);
+        });
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        outState.putBoolean(StartupVideo.PENDING, !startupFinished);
+        super.onSaveInstanceState(outState);
     }
 
     @Override
     protected void initView(Bundle savedInstanceState) {
         windowWidth = getResources().getConfiguration().screenWidthDp;
         mBinding.navigation.setOnItemSelectedListener(this);
-        PermissionUtil.requestNotify(this);
         initFragment(savedInstanceState);
-        Updater.create().start(this);
-        if (savedInstanceState == null || VodConfig.get().getHome().getKey().isEmpty()) initConfig();
-        else setNavigation();
     }
 
     @Override
@@ -195,7 +211,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onRefreshEvent(RefreshEvent event) {
-        if (event.getType() == RefreshEvent.Type.THEME) recreate();
+        if (event.getType() == RefreshEvent.Type.THEME) recreateHome();
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
@@ -221,8 +237,13 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     private void checkOrientation(Configuration newConfig) {
         if (windowWidth != newConfig.screenWidthDp) {
             windowWidth = newConfig.screenWidthDp;
-            recreate();
+            recreateHome();
         }
+    }
+
+    private void recreateHome() {
+        if (startupFinished) recreate();
+        else recreateAfterStartup = true;
     }
 
     @Override

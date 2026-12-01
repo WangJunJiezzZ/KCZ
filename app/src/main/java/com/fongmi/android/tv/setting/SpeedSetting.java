@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.setting;
 
+import com.fongmi.android.tv.utils.SliderUtil;
 import com.github.catvod.utils.Prefers;
 import com.google.android.material.slider.Slider;
 
@@ -32,11 +33,11 @@ public class SpeedSetting {
     }
 
     public static float clamp(float speed) {
-        return Math.clamp(speed, MIN, MAX);
+        return Float.isNaN(speed) ? NORMAL : SliderUtil.clamp(speed, MIN, MAX);
     }
 
     public static float clampLongPress(float speed) {
-        return Math.clamp(speed, LONG_PRESS_MIN, MAX);
+        return Float.isNaN(speed) ? LONG_PRESS : SliderUtil.clamp(speed, LONG_PRESS_MIN, MAX);
     }
 
     public static float[] getPresets() {

@@ -1,7 +1,6 @@
 package com.fongmi.android.tv.ui.dialog;
 
 import android.view.View;
-import android.widget.TextView;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.DialogSpeedSettingBinding;
@@ -9,7 +8,7 @@ import com.fongmi.android.tv.databinding.ViewSettingSliderBinding;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.setting.SpeedSetting;
 import com.fongmi.android.tv.utils.SliderUtil;
-import com.fongmi.android.tv.utils.Util;
+import com.google.android.material.chip.Chip;
 import com.google.android.material.slider.Slider;
 
 final class SpeedSettingPanel {
@@ -17,6 +16,7 @@ final class SpeedSettingPanel {
     private final DialogSpeedSettingBinding binding;
     private final PlayerManager player;
     private final boolean save;
+    private final float[] presets = SpeedSetting.getPresets();
     private float speed;
 
     SpeedSettingPanel(DialogSpeedSettingBinding binding, PlayerManager player, boolean save) {
@@ -32,7 +32,11 @@ final class SpeedSettingPanel {
         bindSkipSilence();
         bindReset();
         syncControls();
-        if (Util.isLeanback()) binding.speed.slider.requestFocus();
+    }
+
+    void focusSelectedPreset() {
+        Chip selected = binding.presetGroup.findViewById(binding.presetGroup.getCheckedChipId());
+        (selected != null ? selected : binding.preset04).requestFocus();
     }
 
     void release() {
@@ -63,8 +67,7 @@ final class SpeedSettingPanel {
     }
 
     private void bindPreset() {
-        float[] presets = SpeedSetting.getPresets();
-        TextView[] views = getPresetViews();
+        Chip[] views = getPresetViews();
         for (int i = 0; i < views.length; i++) {
             bindPreset(views[i], presets, i);
         }
@@ -91,14 +94,15 @@ final class SpeedSettingPanel {
         setSpeedAndSync(SpeedSetting.NORMAL);
     }
 
-    private void bindPreset(TextView view, float[] presets, int index) {
+    private void bindPreset(Chip view, float[] presets, int index) {
         boolean visible = index < presets.length;
         view.setVisibility(visible ? View.VISIBLE : View.GONE);
         if (visible) setSpeedOnClick(view, presets[index]);
     }
 
-    private void setSpeedOnClick(TextView view, float speed) {
-        view.setText(SpeedSetting.formatValue(speed));
+    private void setSpeedOnClick(Chip view, float speed) {
+        view.setText(SpeedSetting.format(speed));
+        view.setCheckable(true);
         view.setOnClickListener(v -> setSpeedAndSync(speed));
     }
 
@@ -107,7 +111,10 @@ final class SpeedSettingPanel {
     }
 
     private boolean setSpeed(float speed) {
-        if (player == null || player.isReleased()) return false;
+        if (player == null || player.isReleased()) {
+            updateSpeedValue();
+            return false;
+        }
         speed = SpeedSetting.clamp(speed);
         this.speed = player.setSpeed(speed);
         updateSpeedValue();
@@ -135,6 +142,13 @@ final class SpeedSettingPanel {
 
     private void updateSpeedValue() {
         binding.speed.value.setText(SpeedSetting.format(speed));
+        Chip[] views = getPresetViews();
+        for (int index = 0; index < presets.length && index < views.length; index++) {
+            if (Math.abs(presets[index] - speed) >= 0.001f) continue;
+            binding.presetGroup.check(views[index].getId());
+            return;
+        }
+        binding.presetGroup.clearCheck();
     }
 
     private void setLongPressSpeedAndSync() {
@@ -153,8 +167,8 @@ final class SpeedSettingPanel {
         return SpeedSetting.clamp(player.getSpeed());
     }
 
-    private TextView[] getPresetViews() {
-        return new TextView[]{binding.preset01, binding.preset02, binding.preset03, binding.preset04, binding.preset05, binding.preset06, binding.preset07, binding.preset08, binding.preset09, binding.preset10, binding.preset11, binding.preset12};
+    private Chip[] getPresetViews() {
+        return new Chip[]{binding.preset01, binding.preset02, binding.preset03, binding.preset04, binding.preset05, binding.preset06, binding.preset07, binding.preset08, binding.preset09, binding.preset10, binding.preset11, binding.preset12};
     }
 
     private void updateSkipSilenceSwitch() {

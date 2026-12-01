@@ -228,6 +228,7 @@ public class LibraryActivity extends BaseActivity implements LandscapeCardPresen
         List<Func> items = new ArrayList<>();
         items.add(Func.create(R.string.home_nf_home));
         items.add(Func.create(R.string.home_vod));
+        items.add(Func.create(R.string.home_history));
         if (LiveConfig.hasUrl()) items.add(Func.create(R.string.home_live));
         items.add(Func.create(R.string.home_search));
         items.add(Func.create(R.string.home_keep));
@@ -814,6 +815,7 @@ public class LibraryActivity extends BaseActivity implements LandscapeCardPresen
         if (res == R.string.home_nf_home) finish();
         else if (res == R.string.home_vod && mPlatform != null) openHomeLibrary();
         else if (res == R.string.home_vod) takeFocus(true);
+        else if (res == R.string.home_history) RecentActivity.start(this);
         else if (res == R.string.home_live) LiveActivity.start(this);
         else if (res == R.string.home_keep) KeepActivity.start(this);
         else if (res == R.string.home_push) PushActivity.start(this);

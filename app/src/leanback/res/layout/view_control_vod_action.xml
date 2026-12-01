@@ -67,6 +67,7 @@
             android:id="@+id/speed"
             style="@style/Control"
             android:layout_marginEnd="8dp"
+            android:focusableInTouchMode="false"
             android:fontFeatureSettings="tnum"
             android:text="@string/play_speed" />
 

@@ -33,7 +33,8 @@ const providers = {
     excludedIds: new Set(['93364']) // The listed Interstellar cut was only 85 minutes.
   },
   qiyi: {
-    url: 'https://iqiyizyapi.com/api.php/provide/vod/',
+    url: 'https://www.iqiyizyapi.com/api.php/provide/vod/',
+    retryUrl: 'https://iqiyizy.com/api.php/provide/vod/',
     flag: 'iqym3u8'
   }
 };

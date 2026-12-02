@@ -1,0 +1,66 @@
+name: 部署网页到成都
+
+on:
+  push:
+    branches: [custom]
+    paths:
+      - 'web/**'
+      - 'app/src/main/res/mipmap-xxxhdpi/ic_launcher.png'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: chengdu-web
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/custom'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.23.0'
+      - name: 构建网页
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund --ignore-scripts
+          npm run build
+          node --check server.mjs
+          node --check dist/app.js
+      - name: 检查网页启动和片源
+        working-directory: web
+        run: |
+          KCZ_FLOWER_MODE=visitor KCZ_FLOWER_HTTPS_ORIGIN=https://localhost \
+            node server.mjs > "$RUNNER_TEMP/kcz-web.log" 2>&1 &
+          web_pid=$!
+          trap 'kill "$web_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 8 --retry-connrefused --retry-delay 1 \
+            http://127.0.0.1:8765/ --output /dev/null
+          curl --fail --silent --show-error http://127.0.0.1:8765/sources.json |
+            jq -e 'any(.sites[]; .api == "./catalog/huajuan")'
+      - name: 同步网页
+        env:
+          KCZ_DEPLOY_CONNECTION: ${{ secrets.KCZ_DEPLOY_CONNECTION }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT" == push ]]; then
+            git fetch --depth=1 origin custom
+            if ! git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- web app/src/main/res/mipmap-xxxhdpi/ic_launcher.png; then
+              echo "A newer web revision is queued; skipping this revision."
+              exit 0
+            fi
+            action=web
+          else
+            action=web-check
+          fi
+          source deploy/ssh.sh
+          tar --exclude=web/node_modules/.bin -czf - web | kcz_deploy "$action $GITHUB_SHA"

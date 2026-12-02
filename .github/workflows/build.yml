@@ -1,5 +1,6 @@
 # 二次开发：云端编译 / 发布「看锤子」电视版
-# - 推送到 custom（主分支）或 custom-561：只编译检查，APK 在本次运行页面底部的 Artifacts 里下载（不推给电视）
+# - 推送到 custom 且提高了版本号：版本高于成都两端清单时，自动发布电视版和手机版。
+# - 其他推送只编译检查。网页文件由独立工作流部署。
 # - 手动运行（Actions → 编译 APK → Run workflow）并勾选"发布"：
 #     1. 编译电视版 APK（arm64 + armv7），用你的密钥签名
 #     2. 上传到 GitHub Releases（标签 v版本名）
@@ -20,13 +21,21 @@ on:
         description: 更新说明（显示在电视的更新弹窗里）
         type: string
         default: 界面和功能优化
+      verify_chengdu:
+        description: 检查成都发布链路（构建并校验四个 APK，不发更新）
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+  group: build-${{ github.ref }}-${{ github.sha }}-${{ github.event_name }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -40,12 +49,62 @@ jobs:
 
       - name: 读取版本号
         id: ver
+        env:
+          LEGACY_PUBLISH: ${{ inputs.publish }}
+          VERIFY_CHENGDU: ${{ inputs.verify_chengdu }}
         run: |
           code=$(grep -E '^customVersionCode=' TV/gradle.properties | cut -d= -f2 | tr -d '\r ')
           name=$(grep -E '^customVersionName=' TV/gradle.properties | cut -d= -f2 | tr -d '\r ')
+          app_id=$(grep -E '^customAppId=' TV/gradle.properties | cut -d= -f2 | tr -d '\r ')
+          [[ "$code" =~ ^[1-9][0-9]{0,9}$ && "$name" =~ ^[0-9]+(\.[0-9]+){2,3}$ ]]
+          [[ "$app_id" =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]]
+          if [[ "$LEGACY_PUBLISH" == true && "$VERIFY_CHENGDU" == true ]]; then
+            echo '::error::Please select only one manual release option.'
+            exit 1
+          fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "app_id=$app_id" >> "$GITHUB_OUTPUT"
           echo "版本：$name ($code)"
+
+      - name: 判断成都发布条件
+        if: github.ref == 'refs/heads/custom'
+        id: chengdu
+        working-directory: TV
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          VERIFY_CHENGDU: ${{ inputs.verify_chengdu }}
+          VERSION_CODE: ${{ steps.ver.outputs.code }}
+          KCZ_DEPLOY_CONNECTION: ${{ secrets.KCZ_DEPLOY_CONNECTION }}
+        run: |
+          if [[ "$EVENT" == push ]]; then
+            if [[ "$BEFORE" == 0000000000000000000000000000000000000000 ]]; then
+              exit 0
+            fi
+            git fetch --no-tags --depth=1 origin "$BEFORE"
+            old_code=$(git show FETCH_HEAD:gradle.properties | sed -nE 's/^customVersionCode=([0-9]+)\r?$/\1/p')
+            [[ "$old_code" =~ ^[1-9][0-9]{0,9}$ ]]
+            if (( VERSION_CODE <= old_code )); then
+              exit 0
+            fi
+            action=app
+          elif [[ "$VERIFY_CHENGDU" == true ]]; then
+            action=app-check
+          else
+            exit 0
+          fi
+          source deploy/ssh.sh
+          deployed=$(kcz_deploy app-versions)
+          read -r min_code max_code <<< "$(jq -er '[.leanback, .mobile] | sort | join(" ")' <<< "$deployed")"
+          if [[ "$action" == app ]] && (( VERSION_CODE < max_code || VERSION_CODE == min_code )); then
+            echo "App version $VERSION_CODE is already covered by the current server release."
+            exit 0
+          fi
+          update_url=$(jq -er '.android_update | select(test("^https?://[A-Za-z0-9.:-]+/update$"))' <<< "$deployed")
+          echo "::add-mask::$update_url"
+          echo "action=$action" >> "$GITHUB_OUTPUT"
+          echo "update_url=$update_url" >> "$GITHUB_OUTPUT"
 
       - name: 检查版本号是否已发布过
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
@@ -61,7 +120,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: FongMi/media
-          ref: release-1.11.0-fongmi
+          ref: 3c2cbe8ac742c2fe15eff52f03eeb3b1b648848d
           path: media
 
       - name: 安装 JDK 21
@@ -77,6 +136,10 @@ jobs:
 
       - name: 配置 Gradle 缓存
         uses: gradle/actions/setup-gradle@v4
+
+      - name: 安装正式包校验工具
+        if: steps.chengdu.outputs.action != ''
+        run: sdkmanager 'build-tools;36.0.0'
 
       - name: 编译播放器内核 aar
         working-directory: media
@@ -115,16 +178,25 @@ jobs:
             echo "tmdbKey=$TMDB_KEY"
           } > TV/local.properties
 
-      - name: 编译电视版 APK
+      - name: 编译 APK
         working-directory: TV
+        env:
+          CHENGDU_ACTION: ${{ steps.chengdu.outputs.action }}
+          CHENGDU_UPDATE_URL: ${{ steps.chengdu.outputs.update_url }}
         # 上游仓库里 gradlew 没有可执行权限，用 bash 调用；失败时把关键报错摘成注释
         run: |
           set -o pipefail
           # 云端机器有 16GB 内存，项目默认只给 Gradle 2GB，打包 APK 时会内存不足（OutOfMemoryError）
           sed -i -E 's/^org\.gradle\.jvmargs=-Xmx[0-9]+[mg]/org.gradle.jvmargs=-Xmx6g/' gradle.properties
           grep '^org.gradle.jvmargs' gradle.properties
-          tasks=":app:assembleLeanbackArm64_v8aRelease :app:assembleLeanbackArmeabi_v7aRelease"
-          if ! bash ./gradlew $tasks --stacktrace 2>&1 | tee "$RUNNER_TEMP/build.log"; then
+          tasks=(:app:assembleLeanbackArm64_v8aRelease :app:assembleLeanbackArmeabi_v7aRelease)
+          properties=()
+          if [[ -n "$CHENGDU_ACTION" ]]; then
+            tasks+=(:app:assembleMobileArm64_v8aRelease :app:assembleMobileArmeabi_v7aRelease)
+            # The active server supplies its OTA endpoint. Keep the runner configuration free of credentials.
+            properties+=("-PcustomUpdateJson=$CHENGDU_UPDATE_URL" "-PcustomUpdateApk=$CHENGDU_UPDATE_URL")
+          fi
+          if ! bash ./gradlew "${tasks[@]}" "${properties[@]}" --stacktrace 2>&1 | tee "$RUNNER_TEMP/build.log"; then
             grep -E '(error:|^e: |What went wrong|> Task .* FAILED|Could not|cannot find symbol|No space left|OutOfMemory)' "$RUNNER_TEMP/build.log" \
               | grep -v '^\s*at ' | head -n 40 | while IFS= read -r line; do echo "::error::${line:0:900}"; done
             grep -A 12 'What went wrong' "$RUNNER_TEMP/build.log" | head -n 40 | while IFS= read -r line; do echo "::warning::${line:0:900}"; done
@@ -135,14 +207,36 @@ jobs:
       - name: 收集 APK
         run: |
           mkdir -p out
-          find TV/app/build/outputs/apk -name 'leanback-*.apk' -path '*/release/*' -exec cp {} out/ \;
+          find TV/app/build/outputs/apk -name '*.apk' -path '*/release/*' -exec cp {} out/ \;
           ls -la out
+
+      - name: 校验正式包签名和版本
+        if: steps.chengdu.outputs.action != ''
+        env:
+          VERSION_CODE: ${{ steps.ver.outputs.code }}
+          VERSION_NAME: ${{ steps.ver.outputs.name }}
+          APP_ID: ${{ steps.ver.outputs.app_id }}
+        run: bash TV/deploy/verify-apks.sh out "$VERSION_CODE" "$VERSION_NAME" "$APP_ID"
 
       - name: 上传 APK（Artifacts）
         uses: actions/upload-artifact@v4
         with:
           name: kanchuizi-${{ steps.ver.outputs.name }}-${{ github.run_number }}
           path: out/*.apk
+
+      - name: 同步电视和手机 APK 到成都
+        if: steps.chengdu.outputs.action != ''
+        env:
+          CHENGDU_ACTION: ${{ steps.chengdu.outputs.action }}
+          VERSION_CODE: ${{ steps.ver.outputs.code }}
+          VERSION_NAME: ${{ steps.ver.outputs.name }}
+          KCZ_DEPLOY_CONNECTION: ${{ secrets.KCZ_DEPLOY_CONNECTION }}
+        run: |
+          source TV/deploy/ssh.sh
+          cd out
+          sha256sum -- *.apk > SHA256SUMS
+          tar -cf - -- *.apk SHA256SUMS |
+            kcz_deploy "$CHENGDU_ACTION $GITHUB_SHA $VERSION_CODE $VERSION_NAME"
 
       - name: 发布到 GitHub Releases
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}

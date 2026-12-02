@@ -139,7 +139,10 @@ jobs:
 
       - name: 安装正式包校验工具
         if: steps.chengdu.outputs.action != ''
-        run: sdkmanager 'build-tools;36.0.0'
+        run: |
+          if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
+          fi
 
       - name: 编译播放器内核 aar
         working-directory: media

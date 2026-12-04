@@ -5,6 +5,8 @@
     <string name="control_section_more">更多</string>
     <string name="control_danmaku_setting">弹幕</string>
     <string name="control_speed_normal">正常</string>
+    <string name="play_buffer_start">缓存</string>
+    <string name="play_buffer_resume">已缓存 %1$d 秒 · 播放</string>
     <string name="control_repeat">循环播放</string>
     <string name="control_timer">定时关闭</string>
     <string name="danmaku_quick_title">弹幕设置</string>

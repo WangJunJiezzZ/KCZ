@@ -29,8 +29,10 @@ public class VodRectHolder extends BaseVodHolder {
     @Override
     public void initView(Vod item) {
         binding.name.setText(item.getName());
+        binding.name.setSelected(true);
         binding.year.setText(item.getYear());
         binding.site.setText(item.getSiteName());
+        binding.site.setSelected(true);
         binding.remark.setText(item.getRemarks());
         binding.site.setVisibility(item.getSiteVisible());
         binding.name.setVisibility(item.getNameVisible());

@@ -59,10 +59,10 @@ export function orderEpisodes(episodes) {
   }
   numbered.sort((left, right) => right.order - left.order);
   return [
-    ...numbered.map(({ episode }, index) => ({
-      episode, previous: numbered[index + 1]?.episode, next: numbered[index - 1]?.episode
+    ...numbered.map(({ episode, order }, index) => ({
+      episode, order, previous: numbered[index + 1]?.episode, next: numbered[index - 1]?.episode
     })),
-    ...other.map((episode, index) => ({ episode, previous: other[index - 1], next: other[index + 1] }))
+    ...other.map((episode, index) => ({ episode, order: null, previous: other[index - 1], next: other[index + 1] }))
   ];
 }
 

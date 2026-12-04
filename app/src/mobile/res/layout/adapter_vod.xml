@@ -31,10 +31,12 @@
 
     <com.google.android.material.textview.MaterialTextView
         android:id="@+id/site"
+        android:ellipsize="marquee"
+        android:marqueeRepeatLimit="marquee_forever"
+        android:singleLine="true"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:background="@drawable/shape_vod_site"
-        android:singleLine="true"
         android:textColor="@color/text_site"
         android:textSize="12sp"
         android:visibility="gone"
@@ -67,20 +69,18 @@
 
     <com.google.android.material.textview.MaterialTextView
         android:id="@+id/name"
+        android:ellipsize="marquee"
+        android:marqueeRepeatLimit="marquee_forever"
+        android:singleLine="true"
+        android:textSize="14sp"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_below="@+id/progress"
         android:layout_alignStart="@+id/image"
         android:layout_alignEnd="@+id/image"
         android:background="@drawable/shape_vod_name"
-        android:ellipsize="end"
         android:gravity="start|center_vertical"
-        android:maxLines="1"
         android:textColor="@color/white"
-        app:autoSizeMaxTextSize="14sp"
-        app:autoSizeMinTextSize="12sp"
-        app:autoSizeStepGranularity="1sp"
-        app:autoSizeTextType="uniform"
         tools:text="蜘蛛人" />
 
 </RelativeLayout>

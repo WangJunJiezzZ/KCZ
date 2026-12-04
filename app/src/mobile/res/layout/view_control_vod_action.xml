@@ -57,6 +57,11 @@
             android:text="@string/play_speed" />
 
         <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/buffer"
+            style="@style/Control"
+            android:text="@string/play_buffer_start" />
+
+        <com.google.android.material.textview.MaterialTextView
             android:id="@+id/scale"
             style="@style/Control"
             android:text="@string/play_scale" />

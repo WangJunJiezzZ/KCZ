@@ -74,6 +74,13 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     }
 
     @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // Android can bring the home task to the front while the video is still pinned.
+        if (hasFocus) VideoActivity.returnToVideoFromHome(this);
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         SplashScreen.installSplashScreen(this);
         super.onCreate(savedInstanceState);

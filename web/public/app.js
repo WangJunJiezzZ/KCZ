@@ -1,7 +1,8 @@
 import { fetchCatalog, httpUrl, orderEpisodes, readResult, readSources } from './catalog.js';
+import { bindPlayerControls } from './player-controls.js';
 
 const byId = id => document.getElementById(id);
-const pageTitles = { library: '片库', history: '最近观看', sources: '片源' };
+const pageTitles = { library: '片库', history: '最近观看', sources: '片源管理' };
 const libraryGrid = byId('library-grid');
 const libraryEnd = byId('library-end');
 const libraryFeedback = byId('library-feedback');
@@ -10,13 +11,24 @@ const libraryRetry = byId('library-retry');
 const libraryMore = byId('library-more');
 const sourceStatus = byId('source-status');
 const sourceSelect = byId('source-select');
+const categoryFilter = byId('category-filter');
+const categoryToggle = byId('category-toggle');
+const moreCategories = byId('more-categories');
+const preferredCategories = [
+  ['电影', '电影片'], ['剧集', '电视剧', '连续剧'], ['综艺', '综艺片'], ['动漫', '动漫片'], ['纪录片', '记录片']
+];
 const searchConcurrency = 10;
 const playerDialog = byId('player-dialog');
+const playerStage = byId('player-stage');
+const playerArt = byId('player-art');
 const playerStatus = byId('player-status');
 const playerActions = byId('player-actions');
 const playerQuality = byId('player-quality');
 const video = byId('video');
 const speed = byId('speed');
+const prebuffer = byId('prebuffer');
+const prebufferStatus = byId('prebuffer-status');
+const playerSessionKey = 'kcz.player';
 
 function load(key, fallback) {
   try {
@@ -35,6 +47,23 @@ function save(key, value) {
   }
 }
 
+function readPlayerSession() {
+  try {
+    return JSON.parse(sessionStorage.getItem(playerSessionKey));
+  } catch {
+    return null;
+  }
+}
+
+function writePlayerSession() {
+  try {
+    if (playerSession) sessionStorage.setItem(playerSessionKey, JSON.stringify(playerSession));
+    else sessionStorage.removeItem(playerSessionKey);
+  } catch {
+    // Playback can continue when storage is unavailable.
+  }
+}
+
 let localSources = load('sources', []);
 let defaultSources = [];
 let history = load('history', []);
@@ -45,13 +74,63 @@ let categories = [];
 let categoriesExpanded = false;
 let library;
 let playerRequest;
+let playerSession;
 let playback;
 let lastSaved = 0;
 let hls;
+let preferredRate = load('speed', 1);
+if (![...speed.options].some(option => Number(option.value) === preferredRate)) preferredRate = 1;
+speed.value = String(preferredRate);
+
+const resetPlayerControls = bindPlayerControls({
+  dialog: playerDialog, stage: playerStage, video, feedback: byId('seek-feedback'),
+  isReady: () => playback?.ready && !playback.failed
+});
 
 const libraryObserver = new IntersectionObserver(entries => {
   if (entries.some(entry => entry.isIntersecting)) loadLibraryPage();
 }, { rootMargin: '0px 0px 240px 0px' });
+
+const marqueeActive = matchMedia('(max-width: 650px) and (prefers-reduced-motion: no-preference), (pointer: coarse) and (prefers-reduced-motion: no-preference)');
+const marqueeResize = new ResizeObserver(entries => {
+  for (const { target } of entries) {
+    const distance = Math.ceil(target.firstElementChild.getBoundingClientRect().width - target.clientWidth);
+    target.classList.toggle('scrolling', distance > 1);
+    if (distance <= 1) continue;
+    target.style.setProperty('--marquee-end', `${-distance}px`);
+    target.style.setProperty('--marquee-duration', `${Math.max(5, distance / 12 + 3)}s`);
+  }
+});
+const marqueeVisibility = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    if (!target.isConnected) marqueeVisibility.unobserve(target);
+    if (isIntersecting && marqueeActive.matches) marqueeResize.observe(target);
+    else {
+      marqueeResize.unobserve(target);
+      target.classList.remove('scrolling');
+    }
+  }
+});
+new MutationObserver(records => {
+  for (const { removedNodes } of records) {
+    for (const node of removedNodes) {
+      if (!(node instanceof Element) || node.isConnected) continue;
+      const labels = node.matches('.marquee-label') ? [node] : node.querySelectorAll('.marquee-label');
+      for (const label of labels) {
+        marqueeVisibility.unobserve(label);
+        marqueeResize.unobserve(label);
+      }
+    }
+  }
+}).observe(document.body, { childList: true, subtree: true });
+marqueeActive.addEventListener('change', () => {
+  for (const label of document.querySelectorAll('.marquee-label')) {
+    marqueeVisibility.unobserve(label);
+    marqueeResize.unobserve(label);
+    label.classList.remove('scrolling');
+    if (marqueeActive.matches) marqueeVisibility.observe(label);
+  }
+});
 
 function sources() {
   return [...defaultSources, ...localSources.filter(source => !defaultSources.some(builtin => builtin.id === source.id))];
@@ -71,8 +150,20 @@ function button(text, action, className) {
   return node;
 }
 
+function marqueeLabel(tag, text, className = '') {
+  const label = element(tag, '', `marquee-label ${className}`.trim());
+  label.title = text;
+  label.append(element('span', text));
+  if (marqueeActive.matches) marqueeVisibility.observe(label);
+  return label;
+}
+
 function showPage(name) {
-  if (name !== 'library') stopLibrary();
+  if (name !== 'library') {
+    stopLibrary();
+    byId('source-picker').hidden = byId('clear-search').hidden = true;
+    window.scrollTo(0, 0);
+  }
   for (const id of Object.keys(pageTitles)) byId(id).hidden = id !== name;
   for (const control of document.querySelectorAll('nav [data-page]')) {
     if (control.dataset.page === name) control.setAttribute('aria-current', 'page');
@@ -104,36 +195,43 @@ function renderSourcePicker(available) {
   if (!available.some(source => source.id === sourceId)) sourceId = available[0]?.id || '';
   sourceSelect.value = sourceId;
   byId('source-picker').hidden = Boolean(search) || !available.length;
-  byId('shelf-head').hidden = !available.length && !search;
   return available.find(source => source.id === sourceId);
 }
 
 function renderCategories() {
   const group = byId('categories');
-  group.replaceChildren();
-  if (!categories.length || search) return;
-  const tabs = [{ id: '', title: '全部' }, ...categories];
-  const visibleCount = 7;
-  group.append(...tabs.map((tab, index) => {
-    const node = button(tab.title, () => {
-      category = tab.id;
+  const focused = document.activeElement?.dataset.category;
+  categoryFilter.hidden = !categories.length || Boolean(search);
+  if (categoryFilter.hidden) return;
+  const common = preferredCategories
+    .map(names => categories.find(tab => names.includes(tab.title.trim())))
+    .filter(Boolean);
+  const primary = [...common, ...categories.filter(tab => !common.includes(tab))].slice(0, preferredCategories.length);
+  const extra = categories.filter(tab => !primary.includes(tab));
+  const createFilter = ({ id, title }) => {
+    const node = button(title, () => {
+      if (category === id) return;
+      category = id;
       resetLibrary();
-    }, index >= visibleCount ? 'extra-category' : '');
-    node.setAttribute('aria-pressed', String(category === tab.id));
+    });
+    node.dataset.category = id;
+    node.setAttribute('aria-pressed', String(category === id));
     return node;
-  }));
-  if (tabs.length <= visibleCount) return;
-  const toggle = button('', () => {
-    categoriesExpanded = !categoriesExpanded;
-    updateToggle();
-  }, 'category-toggle secondary');
-  function updateToggle() {
-    group.classList.toggle('expanded', categoriesExpanded);
-    toggle.textContent = categoriesExpanded ? '收起分类' : '更多分类';
-    toggle.setAttribute('aria-expanded', String(categoriesExpanded));
+  };
+  group.replaceChildren(createFilter({ id: '', title: '全部' }), ...primary.map(createFilter));
+  moreCategories.replaceChildren(...extra.map(createFilter));
+  categoryToggle.hidden = !extra.length;
+  updateCategoryDisclosure();
+  if (focused !== undefined) {
+    [...group.children, ...moreCategories.children].find(node => node.dataset.category === focused)?.focus({ preventScroll: true });
   }
-  updateToggle();
-  group.append(toggle);
+}
+
+function updateCategoryDisclosure() {
+  moreCategories.hidden = !categoriesExpanded || categoryToggle.hidden;
+  categoryToggle.querySelector('span').textContent = categoriesExpanded ? '收起分类' : '更多分类';
+  categoryToggle.setAttribute('aria-expanded', String(!moreCategories.hidden));
+  categoryToggle.classList.toggle('has-selection', moreCategories.hidden && Boolean(moreCategories.querySelector('[aria-pressed="true"]')));
 }
 
 function appendCards(grid, items, openCard) {
@@ -141,8 +239,7 @@ function appendCards(grid, items, openCard) {
     const card = button('', () => openCard(item), 'card');
     card.setAttribute('aria-label', item.sourceName ? item.title + ' · ' + item.sourceName : item.title);
     const poster = element('div', '', 'poster');
-    const title = element('strong', item.title);
-    title.title = item.title;
+    const title = marqueeLabel('strong', item.title);
     const body = element('div', '', 'card-body');
     if (item.picture) {
       const image = element('img');
@@ -150,29 +247,23 @@ function appendCards(grid, items, openCard) {
       image.loading = 'lazy';
       image.src = item.picture;
       image.addEventListener('error', () => {
-        poster.replaceChildren();
-        poster.textContent = item.title.slice(0, 2);
+        image.remove();
+        poster.classList.add('is-empty');
       });
       poster.append(image);
-    } else {
-      poster.textContent = item.title.slice(0, 2);
-    }
+    } else poster.classList.add('is-empty');
     body.append(title);
-    if (item.sourceName) {
-      const label = element('span', item.sourceName, 'muted');
-      label.title = item.sourceName;
-      body.append(label);
-    }
-    const description = [item.metadata, item.note].filter(Boolean).join(' · ');
-    if (description) body.append(element('span', description, 'muted'));
-    card.append(poster, body);
+    const metadata = item.metadata?.split(' · ').slice(0, 2).join(' · ');
+    const description = [item.sourceName, metadata, item.note].filter(Boolean).join(' · ');
+    if (description) body.append(marqueeLabel('span', description, 'muted'));
     if (item.duration > 0) {
       const progress = element('progress');
       progress.max = item.duration;
       progress.value = item.position;
       progress.setAttribute('aria-label', '观看进度');
-      card.append(progress);
+      poster.append(progress);
     }
+    card.append(poster, body);
     return card;
   }));
 }
@@ -193,9 +284,7 @@ function resetLibrary() {
   libraryGrid.before(libraryFeedback);
   libraryMore.hidden = true;
   renderCategories();
-  const searchTitle = byId('shelf-title');
-  searchTitle.textContent = search ? '全源搜索 · ' + search : '';
-  searchTitle.hidden = !search;
+  byId('page-title').textContent = search ? '全源搜索 · ' + search : pageTitles.library;
   byId('clear-search').hidden = !search;
   window.scrollTo(0, 0);
   if (!activeSources.length) {
@@ -275,7 +364,9 @@ async function loadSourcePage(listing, entry) {
       results = await fetchCatalog(source, params, AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]));
     }
     if (controller.signal.aborted) return;
-    if (results.categories.length && !search && (page === 1 || !categories.length)) {
+    if (results.categories.length && !search && (page === 1 || !categories.length) &&
+      (results.categories.length !== categories.length || results.categories.some((tab, i) =>
+        tab.id !== categories[i].id || tab.title !== categories[i].title))) {
       categories = results.categories;
       renderCategories();
     }
@@ -287,7 +378,7 @@ async function loadSourcePage(listing, entry) {
       return true;
     });
     const cards = search ? unique.map(item => ({ ...item, sourceName: source.name })) : unique;
-    appendCards(libraryGrid, cards, item => openTitle(source, item));
+    appendCards(libraryGrid, cards, item => openTitle(source, item, { playLatest: true }));
     entry.nextPage = page + 1;
     entry.state = page >= results.pages ? 'done' : search && !unique.length ? 'paused' : 'ready';
     entry.error = '';
@@ -358,11 +449,11 @@ function renderHistory() {
   grid.replaceChildren();
   appendCards(grid, history, item => {
     const source = sources().find(entry => entry.id === item.sourceId);
-    if (source) openTitle(source, item, item);
+    if (source) openTitle(source, item, { resume: item });
     else if (!item.sourceId?.startsWith('android:')) openDirect(item.title, item.url, item);
     else {
       showPlayer(item.title);
-      playerStatus.textContent = '这条记录来自旧版片源。可以在片库搜索同名影片。';
+      setPlayerState('error', '这条记录来自旧版片源。可以在片库搜索同名影片。');
     }
   });
 }
@@ -378,31 +469,87 @@ function resetVideo() {
 }
 
 function unloadVideo() {
+  resetPlayerControls();
+  updatePrebuffer(false);
+  video.preload = 'metadata';
+  prebuffer.hidden = true;
   hls?.destroy();
   hls = undefined;
   video.pause();
+  video.controls = false;
   video.removeAttribute('src');
   video.load();
-  video.hidden = byId('player-tools').hidden = true;
+  playerStage.classList.remove('has-frame');
+  byId('speed-picker').hidden = true;
+  updatePlayerTools();
 }
 
-function showPlayer(title) {
+function showPlayer(title, source, item) {
   playerRequest?.abort();
   playerRequest = new AbortController();
   resetVideo();
+  playerSession = undefined;
+  writePlayerSession();
   byId('player-title').textContent = title;
+  playerArt.hidden = true;
+  playerArt.removeAttribute('src');
+  if (item?.picture) playerArt.src = item.picture;
+  updatePlayerContext(source?.name, item?.metadata);
   const summary = byId('player-summary');
   summary.hidden = true;
   summary.open = false;
   byId('episode-step').hidden = true;
+  updatePlayerTools();
+  playerDialog.classList.toggle('has-episodes', Boolean(source));
+  byId('episode-panel').hidden = !source;
+  byId('episode-heading').textContent = '选集';
+  byId('episode-count').textContent = '';
+  byId('player-lines').replaceChildren();
   byId('episodes').replaceChildren();
-  showPlayerActions('');
+  setPlayerState('idle', '');
   if (!playerDialog.open) playerDialog.showModal();
   playerDialog.scrollTop = 0;
+  if (window.MediaSource || !video.canPlayType('application/vnd.apple.mpegurl')) {
+    // Warm up the local module while the episode list loads or the user chooses an episode.
+    void import('./hls.js').catch(() => {});
+  }
   return playerRequest.signal;
 }
 
-function showPlayerActions(message, ...actions) {
+function updatePlayerContext(sourceName, metadata, episode) {
+  const context = byId('player-context');
+  const label = [sourceName, metadata, episode].filter(Boolean).join(' · ');
+  context.replaceChildren(...(label ? [marqueeLabel('span', label)] : []));
+  context.hidden = !label;
+}
+
+function updatePlayerTools() {
+  byId('player-tools').hidden = playerQuality.hidden && byId('episode-step').hidden && byId('speed-picker').hidden && prebuffer.hidden;
+}
+
+function updatePrebuffer(active) {
+  if (playback) playback.prebuffering = active;
+  prebuffer.textContent = active ? '继续播放' : '缓存';
+  prebufferStatus.hidden = !active;
+  if (active) showBufferedSeconds();
+}
+
+function showBufferedSeconds() {
+  if (!playback?.prebuffering) return;
+  const { buffered, currentTime } = video;
+  let seconds = 0;
+  for (let index = 0; index < buffered.length; index++) {
+    if (buffered.start(index) <= currentTime + 0.1 && buffered.end(index) > currentTime) {
+      seconds = Math.floor(buffered.end(index) - currentTime);
+      break;
+    }
+  }
+  const label = `已缓存 ${seconds} 秒`;
+  if (prebufferStatus.textContent !== label) prebufferStatus.textContent = label;
+}
+
+function setPlayerState(state, message, ...actions) {
+  playerStage.dataset.state = state;
   playerStatus.textContent = message;
   playerActions.replaceChildren(...actions);
   playerActions.hidden = !actions.length;
@@ -448,7 +595,7 @@ function showTitleFailure(message, retry, source, item, episode, signal) {
   const retryButton = button('重试', retry, 'primary');
   const alternatives = sources().filter(entry => entry.id !== source.id);
   if (!/^[12]\d{3}$/.test(item.year) || !alternatives.length) {
-    showPlayerActions(message, retryButton);
+    setPlayerState('error', message, retryButton);
     return;
   }
   const searchButton = button('查找其他片源', async () => {
@@ -457,11 +604,14 @@ function showTitleFailure(message, retry, source, item, episode, signal) {
     const lookupSignal = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
     const results = await Promise.allSettled(alternatives.map(async entry => {
       const match = await findAlternative(entry, item, episode, lookupSignal);
-      return match ? button('切换到' + entry.name, () => openTitle(entry, match.details, undefined, match.match), 'secondary') : null;
+      if (!match) return null;
+      const control = button('', () => openTitle(entry, match.details, { selectedEpisode: match.match }), 'secondary');
+      control.append(marqueeLabel('span', '切换到' + entry.name));
+      return control;
     }));
     if (signal.aborted || searchButton.parentNode !== playerActions) return;
     const matches = results.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []);
-    if (matches.length) showPlayerActions(message, retryButton, ...matches);
+    if (matches.length) setPlayerState('error', message, retryButton, ...matches);
     else {
       searchButton.textContent = '重新查找其他片源';
       searchButton.disabled = false;
@@ -471,13 +621,21 @@ function showTitleFailure(message, retry, source, item, episode, signal) {
         : '未找到片名、年份和集数匹配的其他线路。';
     }
   }, 'secondary');
-  showPlayerActions(message, retryButton, searchButton);
+  setPlayerState('error', message, retryButton, searchButton);
 }
 
-async function openTitle(source, item, resume, selectedEpisode) {
-  const signal = showPlayer(item.title);
-  showPlayerActions('正在加载影片…');
-  const retryTitle = () => openTitle(source, item, resume, selectedEpisode);
+async function openTitle(source, item, options = {}) {
+  const { resume, restored } = options;
+  const signal = showPlayer(item.title, source, item);
+  playerSession = {
+    sourceId: source.id, item: { id: item.id, title: item.title, picture: item.picture, metadata: item.metadata, year: item.year },
+    episode: restored?.episode, position: restored?.position, paused: restored?.paused, line: restored?.line
+  };
+  writePlayerSession();
+  const episodePanel = byId('episode-panel');
+  episodePanel.setAttribute('aria-busy', 'true');
+  setPlayerState('loading', '正在加载影片…');
+  const retryTitle = () => openTitle(source, item, options);
   try {
     const flower = source.builtin && new URL(source.url).pathname === '/catalog/huajuan';
     const details = await loadTitle(source, item, AbortSignal.any([signal, AbortSignal.timeout(flower ? 71000 : 18000)]));
@@ -486,71 +644,122 @@ async function openTitle(source, item, resume, selectedEpisode) {
       throw new Error('站点返回的详情与所选影片对不上。请换一个站点查找。');
     }
     byId('player-title').textContent = details.title;
+    if (!item.picture && details.picture) playerArt.src = details.picture;
+    updatePlayerContext(source.name, details.metadata || item.metadata);
     const note = byId('player-note');
-    note.textContent = [details.metadata, details.description].filter(Boolean).join(' · ');
+    note.textContent = details.description || '';
     byId('player-summary').hidden = !note.textContent;
-    const lines = details.lines || [];
-    if (!lines.length) {
-      showTitleFailure('这个片源没有可在浏览器播放的线路。', retryTitle, source, details, resume?.episode, signal);
-      return;
-    }
-    const feature = lines.every(line => line.episodes.every(episode => isFeature(episode.name)));
-    showPlayerActions(feature ? '选择播放版本。' : '选择集数开始播放。');
-    const controls = [];
-    let initial;
-    lines.forEach((line, index) => {
-      const group = element('div');
-      const title = element('h3', line.name);
-      const options = element('div', '', 'episode-list');
-      const lineControls = new Map();
-      for (const { episode, previous: previousEpisode, next: nextEpisode } of orderEpisodes(line.episodes)) {
-        const entry = {
-          sourceId: source.id, id: item.id, title: details.title, picture: details.picture || item.picture,
-          year: details.year, url: episode.url, episode: episode.name, line: index, lineName: line.name
-        };
-        const play = () => startVideo(entry, message => showTitleFailure(message, play, source, details, episode.name, signal));
-        const control = button(episode.name, () => {
-          for (const previous of controls) previous.setAttribute('aria-pressed', String(previous === control));
-          const before = lineControls.get(previousEpisode);
-          const after = lineControls.get(nextEpisode);
-          if (!feature) {
-            const previous = byId('previous-episode');
-            const next = byId('next-episode');
-            previous.disabled = !before;
-            next.disabled = !after;
-            previous.onclick = () => before?.click();
-            next.onclick = () => after?.click();
-          }
-          byId('episode-step').hidden = feature || (!before && !after);
-          playerDialog.scrollTop = 0;
-          play();
-        });
-        control.setAttribute('aria-pressed', 'false');
-        controls.push(control);
-        lineControls.set(episode, control);
-        options.append(control);
-        if (episode === selectedEpisode || (resume && sameEpisode(resume, entry))) initial = control;
-      }
-      group.append(title, options);
-      byId('episodes').append(group);
-    });
-    if (initial) initial.click();
-    else if (resume?.url && !source.builtin) playDirect(resume);
-    else if (!resume && controls.length === 1 && feature) controls[0].click();
+    if (!details.lines?.length) throw new Error('这个片源没有可在浏览器播放的线路。');
+    renderEpisodes(source, item, details, options, signal);
   } catch (error) {
     if (signal.aborted) return;
+    episodePanel.hidden = true;
     if (resume?.url && !source.builtin) playDirect(resume);
     else showTitleFailure(error.message || '影片详情加载失败。', retryTitle, source, item, resume?.episode, signal);
+  } finally {
+    if (!signal.aborted) episodePanel.removeAttribute('aria-busy');
   }
 }
 
-function playDirect(item) {
-  startVideo(item, message => showPlayerActions(message, button('重试', () => playDirect(item), 'primary')));
+function renderEpisodes(source, item, details, { resume, selectedEpisode, playLatest, restored }, signal) {
+  const lines = details.lines;
+  const feature = lines.every(line => line.episodes.every(episode => isFeature(episode.name)));
+  const episodeArea = byId('episodes');
+  const lineArea = byId('player-lines');
+  const episodeHeading = byId('episode-heading');
+  const episodeCount = byId('episode-count');
+  const previous = byId('previous-episode');
+  const next = byId('next-episode');
+  let selectedControl;
+  let initial;
+  let latest;
+  let latestOrder = -Infinity;
+  episodeHeading.textContent = feature ? '播放版本' : '选集';
+  episodeArea.classList.toggle('feature-options', feature);
+  setPlayerState('idle', feature ? '选择版本开始播放' : '选择一集开始播放');
+
+  const panels = lines.map((line, index) => {
+    const options = element('div', '', 'episode-list');
+    options.id = 'episode-line-' + index;
+    options.setAttribute('aria-label', line.name);
+    const lineButton = button('', () => activateLine(index));
+    lineButton.append(marqueeLabel('span', line.name));
+    lineButton.setAttribute('aria-controls', options.id);
+    if (lines.length === 1) lineButton.disabled = true;
+    const lineControls = new Map();
+    for (const { episode, order, previous: previousEpisode, next: nextEpisode } of orderEpisodes(line.episodes)) {
+      const entry = {
+        sourceId: source.id, id: item.id, title: details.title, picture: details.picture || item.picture,
+        year: details.year, metadata: details.metadata || item.metadata, url: episode.url,
+        episode: episode.name, line: index, lineName: line.name
+      };
+      const play = snapshot => startVideo(entry, message => showTitleFailure(message, () => play(), source, details, episode.name, signal), snapshot);
+      const control = button(episode.name, () => {
+        activateLine(index);
+        selectedControl?.setAttribute('aria-pressed', 'false');
+        control.setAttribute('aria-pressed', 'true');
+        selectedControl = control;
+        updatePlayerContext(source.name, details.metadata || item.metadata, episode.name);
+        const before = lineControls.get(previousEpisode);
+        const after = lineControls.get(nextEpisode);
+        previous.disabled = !before;
+        next.disabled = !after;
+        previous.onclick = () => before?.click();
+        next.onclick = () => after?.click();
+        byId('episode-step').hidden = feature || (!before && !after);
+        playerDialog.scrollTop = 0;
+        play(restored?.episode && sameEpisode(restored.episode, entry) ? restored : undefined);
+        restored = undefined;
+      });
+      control.setAttribute('aria-pressed', 'false');
+      lineControls.set(episode, control);
+      options.append(control);
+      const reference = restored?.episode ?? resume;
+      if (episode === selectedEpisode || (reference && sameEpisode(reference, entry) && (!initial || entry.line === reference.line))) {
+        initial = control;
+      }
+      if (playLatest && order !== null && order > latestOrder) {
+        latest = control;
+        latestOrder = order;
+      }
+    }
+    lineArea.append(lineButton);
+    episodeArea.append(options);
+    return { lineButton, options };
+  });
+
+  function activateLine(index) {
+    panels.forEach(({ lineButton, options }, i) => {
+      options.hidden = i !== index;
+      lineButton.setAttribute('aria-pressed', String(i === index));
+    });
+    episodeCount.textContent = lines[index].episodes.length + (feature ? ' 个选项' : ' 集');
+    if (playerSession) {
+      playerSession.line = lines[index].name;
+      writePlayerSession();
+    }
+  }
+
+  if (initial || latest) (initial || latest).click();
+  else {
+    const restoredLine = lines.findIndex(line => line.name === restored?.line);
+    activateLine(Math.max(0, restoredLine));
+    if (resume?.url && !source.builtin) playDirect(resume);
+    else if (!restored && !resume && lines.length === 1 && lines[0].episodes.length === 1 && feature) {
+      panels[0].options.firstElementChild.click();
+    }
+  }
 }
 
-function openDirect(title, url, resume) {
-  showPlayer(title);
-  playDirect(resume || { id: url, title, picture: '', url, episode: '正片' });
+function playDirect(item, restored) {
+  startVideo(item, message => setPlayerState('error', message, button('重试', () => playDirect(item), 'primary')), restored);
+}
+
+function openDirect(title, url, resume, restored) {
+  showPlayer(title, undefined, resume);
+  const item = resume || { id: url, title, picture: '', url, episode: '正片' };
+  playerSession = { item: { id: item.id, title, url: item.url, picture: item.picture, episode: item.episode } };
+  playDirect(item, restored);
 }
 
 function rememberKey(item) {
@@ -563,9 +772,15 @@ function sameEpisode(left, right) {
 }
 
 function saveProgress(force = false) {
-  if (!playback?.ready || !Number.isFinite(video.currentTime) || video.currentTime <= 0) return;
+  if (!playback?.ready || !Number.isFinite(video.currentTime)) return;
   if (!force && Date.now() - lastSaved < 3000) return;
   lastSaved = Date.now();
+  if (playerSession) {
+    playerSession.position = video.currentTime;
+    playerSession.paused = video.paused;
+    writePlayerSession();
+  }
+  if (video.currentTime <= 0) return;
   const { item } = playback;
   const entry = { ...item, position: video.currentTime, duration: Number.isFinite(video.duration) ? video.duration : 0, note: item.episode };
   history = [entry, ...history.filter(old => rememberKey(old) !== rememberKey(entry))].slice(0, 60);
@@ -604,6 +819,13 @@ function playbackFailed(current, message) {
     return;
   }
   current.failed = true;
+  updatePrebuffer(false);
+  prebuffer.hidden = true;
+  updatePlayerTools();
+  resetPlayerControls();
+  current.controller.abort();
+  if (current.ready) video.pause();
+  else unloadVideo();
   current.onFailure(message);
 }
 
@@ -613,7 +835,11 @@ function requestPlay(current, attempt) {
     if (error.name === 'NotAllowedError') {
       clearTimeout(current.timer);
       current.deadline = undefined;
-      showPlayerActions('浏览器暂停了自动播放。', button('播放', () => requestPlay(current, attempt), 'primary'));
+      setPlayerState('action', '点击播放以继续。', button('播放', () => {
+        setPlayerState('loading', '正在加载视频…');
+        current.timer = setTimeout(() => playbackFailed(current, '视频加载超时。可以重试或更换线路。'), 22000);
+        requestPlay(current, attempt);
+      }, 'primary'));
     } else if (error.name !== 'AbortError') {
       playbackFailed(current, '视频无法起播。可以重试或更换线路。');
     }
@@ -630,7 +856,7 @@ async function postFlower(path, body, signal, timeout = 12000) {
 }
 
 async function waitForQuarkLogin(selection, signal) {
-  showPlayerActions('正在获取夸克登录二维码…');
+  setPlayerState('loading', '正在获取夸克登录二维码…');
   const { response, result } = await postFlower('/flower/qr/start', selection, signal);
   if (!response.ok) throw new Error(result.message || '获取二维码失败，请重试。');
   if (result.status === 'ready') return;
@@ -639,7 +865,7 @@ async function waitForQuarkLogin(selection, signal) {
   image.src = result.image;
   image.alt = '夸克登录二维码';
   image.className = 'quark-login-qr';
-  showPlayerActions('请用夸克 App 扫码并确认。首次播放会把所选视频转存到你的 Wexfnw 文件夹。', image);
+  setPlayerState('auth', '用夸克 App 扫码并确认。首次播放会把所选视频转存到 Wexfnw。', image);
   for (;;) {
     await new Promise(resolve => setTimeout(resolve, 2000));
     signal.throwIfAborted();
@@ -651,7 +877,7 @@ async function waitForQuarkLogin(selection, signal) {
   }
 }
 
-async function startVideo(item, onFailure) {
+async function startVideo(item, onFailure, restored) {
   resetVideo();
   const url = httpUrl(item.url);
   if (!url) {
@@ -660,24 +886,31 @@ async function startVideo(item, onFailure) {
   }
   const saved = history.find(entry => rememberKey(entry) === rememberKey(item) &&
     (!item.sourceId || sameEpisode(entry, item)));
-  const resume = saved && (saved.duration <= 0 || saved.position < saved.duration - 2) ? saved.position : 0;
+  const resume = restored?.position ?? (saved && (saved.duration <= 0 || saved.position < saved.duration - 2) ? saved.position : 0);
+  if (playerSession) {
+    playerSession.episode = { episode: item.episode, lineName: item.lineName, line: item.line };
+    playerSession.position = resume;
+    playerSession.paused = restored?.paused === true;
+    writePlayerSession();
+  }
   const controller = new AbortController();
   const signal = AbortSignal.any([playerRequest.signal, controller.signal]);
   const cloud = url.origin === location.origin && url.pathname.startsWith('/media/huajuan/');
   const current = playback = {
-    item, resume, onFailure, controller, signal, cloud, ready: false, failed: false, attempt: 0, streams: []
+    item, resume, onFailure, controller, signal, cloud, pausedOnLoad: restored?.paused === true,
+    ready: false, failed: false, attempt: 0, streams: []
   };
   lastSaved = 0;
   try {
     let stream = { url };
     if (cloud && url.pathname.startsWith('/media/huajuan/flower-media/')) {
-      showPlayerActions('正在检查夸克网盘。首次播放会转存所选剧集…');
+      setPlayerState('loading', '正在检查夸克网盘。首次播放会转存所选视频…');
       const selection = { path: url.pathname };
       let prepared = await postFlower('/flower/prepare', selection, signal, 90000);
       if (prepared.response.status === 401 && prepared.result.code === 'quark_login') {
         await waitForQuarkLogin(selection, signal);
         signal.throwIfAborted();
-        showPlayerActions('夸克已登录，正在准备播放…');
+        setPlayerState('loading', '夸克已登录，正在准备播放…');
         prepared = await postFlower('/flower/prepare', selection, signal, 90000);
       }
       if (!prepared.response.ok) throw new Error(prepared.result.message || '夸克暂时未能准备播放。');
@@ -710,13 +943,15 @@ async function loadVideoStream(current, stream, fallback = false) {
   current.stream = stream;
   playerQuality.textContent = stream.label || '';
   playerQuality.hidden = !stream.label;
-  showPlayerActions(fallback ? '正在切换到' + stream.label + '…' : '正在加载视频…');
+  updatePlayerTools();
+  setPlayerState('loading', fallback && stream.label ? '正在切换到' + stream.label + '…' : '正在加载视频…');
   current.deadline ??= Date.now() + 60000;
   const wait = stream.original && current.streams.length ? 20000 : current.cloud ? 38000 : 22000;
   current.timer = setTimeout(() => {
     if (isCurrent()) playbackFailed(current, '视频加载超时。可以重试或更换线路。');
   }, Math.min(wait, current.deadline - Date.now()));
   try {
+    if (current.pausedOnLoad) video.preload = 'auto';
     const isHls = stream.playlist ?? (/\.m3u8(?:$|[/?])/i.test(url.pathname) || await isStreamPlaylist(url, current.signal));
     if (!isCurrent()) return;
     if (isHls) {
@@ -725,9 +960,12 @@ async function loadVideoStream(current, stream, fallback = false) {
       const Hls = window.MediaSource || !nativeHls ? (await import('./hls.js')).default : null;
       if (!isCurrent()) return;
       if (Hls?.isSupported()) {
-        hls = new Hls({ enableWorker: false, preferManagedMediaSource: false });
+        hls = new Hls({ enableWorker: false, preferManagedMediaSource: false, startPosition: current.resume || -1 });
         hls.on(Hls.Events.ERROR, (_, error) => {
           if (isCurrent() && error.fatal) playbackFailed(current, '这条视频线路加载失败。可以重试或更换线路。');
+        });
+        hls.on(Hls.Events.BUFFER_APPENDED, () => {
+          if (isCurrent()) showBufferedSeconds();
         });
         hls.loadSource(url.href);
         hls.attachMedia(video);
@@ -739,49 +977,115 @@ async function loadVideoStream(current, stream, fallback = false) {
     } else {
       video.src = url.href;
     }
-    requestPlay(current, attempt);
+    if (!current.pausedOnLoad) requestPlay(current, attempt);
   } catch (error) {
     if (isCurrent()) playbackFailed(current, error.message);
   }
 }
 
 video.addEventListener('loadedmetadata', () => {
-  if (!playback) return;
+  if (!playback?.stream || playback.failed) return;
   playback.ready = true;
-  video.hidden = byId('player-tools').hidden = false;
-  if (playback.resume > 0) video.currentTime = playback.resume;
-  video.playbackRate = Number(speed.value);
+  video.controls = true;
+  byId('speed-picker').hidden = false;
+  prebuffer.hidden = !Number.isFinite(video.duration) || video.duration <= 0 || hls?.latestLevelDetails?.live === true;
+  updatePlayerTools();
+  if (playback.resume > 0) video.currentTime = Math.min(playback.resume, video.duration || Infinity);
+  video.defaultPlaybackRate = video.playbackRate = preferredRate;
+  if (playback.pausedOnLoad) {
+    clearTimeout(playback.timer);
+    playback.timer = playback.deadline = undefined;
+    setPlayerState('playing', '');
+  }
+});
+video.addEventListener('loadeddata', () => {
+  if (playback?.ready && !playback.failed) playerStage.classList.add('has-frame');
 });
 video.addEventListener('playing', () => {
-  if (!playback) return;
+  if (!playback?.ready || playback.failed || video.paused) return;
   clearTimeout(playback.timer);
   playback.timer = playback.deadline = undefined;
   playback.played = true;
-  playback.failed = false;
-  showPlayerActions('');
+  playerStage.classList.add('has-frame');
+  setPlayerState('playing', '');
+});
+video.addEventListener('play', () => {
+  if (!playback || playback.failed) return;
+  playback.pausedOnLoad = false;
+  updatePrebuffer(false);
+  saveProgress(true);
 });
 video.addEventListener('waiting', () => {
   const current = playback;
-  if (!current?.played || !current.stream.original || current.timer || video.paused) return;
-  current.timer = setTimeout(() => playbackFailed(current, '原画持续缓冲。可以重试或更换线路。'), 18000);
+  if (!current?.played || current.failed || video.paused) return;
+  setPlayerState('buffering', '正在缓冲…');
+  if (current.stream.original && !current.timer) {
+    current.timer = setTimeout(() => playbackFailed(current, '原画持续缓冲。可以重试或更换线路。'), 18000);
+  }
 });
 video.addEventListener('pause', () => {
-  if (!playback?.played) return;
+  if (video.paused) saveProgress(true);
+  if (!playback?.played || playback.failed || !video.paused) return;
   clearTimeout(playback.timer);
   playback.timer = undefined;
+  if (playerStage.dataset.state === 'buffering') setPlayerState('playing', '');
 });
 video.addEventListener('error', () => {
   if (playback && video.error) playbackFailed(playback, '视频无法播放。可以重试或更换线路。');
 });
 video.addEventListener('timeupdate', () => saveProgress());
+video.addEventListener('progress', showBufferedSeconds);
+video.addEventListener('seeked', () => {
+  showBufferedSeconds();
+  saveProgress(true);
+});
 video.addEventListener('ended', () => saveProgress(true));
 window.addEventListener('pagehide', () => saveProgress(true));
-speed.addEventListener('change', () => { video.playbackRate = Number(speed.value); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveProgress(true); });
+speed.addEventListener('change', () => {
+  const rate = Number(speed.value);
+  resetPlayerControls();
+  preferredRate = rate;
+  save('speed', preferredRate);
+  video.defaultPlaybackRate = rate;
+  video.playbackRate = rate;
+});
+prebuffer.addEventListener('click', () => {
+  const current = playback;
+  if (!current?.ready || current.failed) return;
+  if (current.prebuffering || video.ended) {
+    requestPlay(current, current.attempt);
+    return;
+  }
+  resetPlayerControls();
+  clearTimeout(current.timer);
+  current.timer = current.deadline = undefined;
+  video.preload = 'auto';
+  video.pause();
+  updatePrebuffer(true);
+  saveProgress(true);
+});
+video.addEventListener('ratechange', () => {
+  if (!playback?.ready) return;
+  const rate = String(video.playbackRate);
+  speed.querySelector('[data-current]')?.remove();
+  if (![...speed.options].some(option => option.value === rate)) {
+    const option = new Option(video.playbackRate.toLocaleString(undefined, { maximumFractionDigits: 2 }) + '×', rate);
+    option.dataset.current = '';
+    option.disabled = true;
+    speed.add(option);
+  }
+  speed.value = rate;
+});
+playerArt.addEventListener('load', () => { playerArt.hidden = !playerArt.naturalWidth; });
+playerArt.addEventListener('error', () => { playerArt.hidden = true; });
 
 playerDialog.addEventListener('close', () => {
   if (playerDialog.open) return;
   playerRequest?.abort();
   resetVideo();
+  playerSession = undefined;
+  writePlayerSession();
   if (!byId('history').hidden) renderHistory();
 });
 
@@ -795,6 +1099,10 @@ for (const close of document.querySelectorAll('[data-close]')) {
   close.addEventListener('click', () => close.closest('dialog').close());
 }
 sourceSelect.addEventListener('change', () => setSource(sourceSelect.value));
+categoryToggle.addEventListener('click', () => {
+  categoriesExpanded = !categoriesExpanded;
+  updateCategoryDisclosure();
+});
 byId('clear-search').addEventListener('click', () => openLibrary());
 byId('search').addEventListener('submit', event => {
   event.preventDefault();
@@ -873,4 +1181,17 @@ async function loadSources() {
   if (!byId('library').hidden) resetLibrary();
 }
 
-loadSources();
+const restoredPlayer = readPlayerSession();
+await loadSources();
+if (!playerDialog.open && restoredPlayer?.item?.title) {
+  const { item, sourceId } = restoredPlayer;
+  const source = sources().find(entry => entry.id === sourceId);
+  if (source) void openTitle(source, item, { restored: restoredPlayer });
+  else if (!sourceId && httpUrl(item.url)) openDirect(item.title, item.url, item, restoredPlayer);
+  else {
+    showPlayer(item.title);
+    setPlayerState('error', '暂时无法恢复该片源。请在片库搜索同名影片。');
+    playerSession = restoredPlayer;
+    writePlayerSession();
+  }
+}

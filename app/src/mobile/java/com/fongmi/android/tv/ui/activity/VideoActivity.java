@@ -26,9 +26,11 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
+import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
 import androidx.media3.ui.PlayerSeekView;
@@ -114,6 +116,7 @@ import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.util.List;
 import java.util.Objects;
 import java.util.HashMap;
@@ -123,6 +126,8 @@ import com.fongmi.android.tv.utils.NetdiskRank;
 import com.fongmi.android.tv.utils.MobileLoginEntry;
 
 public class VideoActivity extends PlaybackActivity implements Clock.Callback, CustomKeyDown.Listener, ControlDialog.Listener, ParseDialog.Listener, VodPlaybackHost, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, CastDialog.Listener, InfoDialog.Listener {
+
+    private static WeakReference<VideoActivity> pictureInPicture = new WeakReference<>(null);
 
     private ActivityVideoBinding mBinding;
     private VideoViewModel mViewModel;
@@ -140,15 +145,26 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     private Runnable mR2;
     private Runnable mR3;
     private Runnable mR4;
+    private final Runnable updateBuffer = this::updateBufferControl;
     private History mHistory;
     private boolean fullscreen;
     private boolean useParse;
     private boolean rotate;
+    private boolean prebuffering;
+    private boolean restoreFullscreen;
 
     public static void push(FragmentActivity activity, String text) {
         Uri uri = UrlUtil.uri(text);
         if (FileChooser.isValid(activity, uri)) file(activity, FileChooser.getPathFromUri(uri));
         else start(activity, Sniffer.getUrl(text));
+    }
+
+    static void returnToVideoFromHome(HomeActivity home) {
+        VideoActivity video = pictureInPicture.get();
+        if (video == null || video.isFinishing() || !video.isInPictureInPictureMode()) return;
+        Intent intent = new Intent(video.getIntent()).setClass(home, VideoActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        home.startActivity(intent);
     }
 
     public static void file(FragmentActivity activity, String path) {
@@ -277,13 +293,17 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     @Override
     protected void onServiceConnected() {
         mVod.onPlaybackServiceReady();
-        checkLand();
+        if (restoreFullscreen) enterFullscreen();
+        else checkLand();
+        restoreFullscreen = false;
+        updateSpeedControl(player().getSpeed());
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (TextUtils.isEmpty(intent.getStringExtra("id")) || isSameVideo(intent)) return;
+        stopPrebuffering();
         mBinding.swipeLayout.setRefreshing(false);
         saveHistory(true);
         mVod.reset();
@@ -297,6 +317,11 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     @Override
     protected void initView(Bundle savedInstanceState) {
         super.initView(savedInstanceState);
+        if (savedInstanceState != null) {
+            Bundle video = savedInstanceState.getBundle("video");
+            if (video != null) getIntent().putExtras(video);
+            restoreFullscreen = savedInstanceState.getBoolean("fullscreen");
+        }
         ViewCompat.setOnApplyWindowInsetsListener(mBinding.getRoot(), (v, insets) -> setStatusBar(insets));
         mKeyDown = CustomKeyDown.create(this, mBinding.player).halfSide();
         DanmakuSettingDialog.setSimpleOpener(DanmakuQuickDialog::open); // 手机端弹幕设置先出简洁面板
@@ -348,6 +373,9 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         mBinding.control.action.video.setOnClickListener(this::onTrack);
         mBinding.control.action.scale.setOnClickListener(view -> onScale());
         mBinding.control.action.speed.setOnClickListener(view -> onSpeed());
+        mBinding.control.compactSpeed.setOnClickListener(view -> onSpeed());
+        mBinding.control.action.buffer.setOnClickListener(view -> onBuffer());
+        mBinding.control.compactBuffer.setOnClickListener(view -> onBuffer());
         mBinding.control.full.setOnClickListener(view -> onFull());
         mBinding.control.action.full.setOnClickListener(view -> onFull());
         mBinding.control.action.reset.setOnClickListener(view -> onReset());
@@ -363,6 +391,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         mBinding.control.action.chapter.setOnClickListener(view -> onChapter());
         mBinding.control.action.episodes.setOnClickListener(view -> onEpisodes());
         mBinding.control.action.speed.setOnLongClickListener(view -> onSpeedLong());
+        mBinding.control.compactSpeed.setOnLongClickListener(view -> onSpeedLong());
         mBinding.control.action.ending.setOnLongClickListener(view -> onEndingReset());
         mBinding.control.action.opening.setOnLongClickListener(view -> onOpeningReset());
         mBinding.video.setOnTouchListener((view, event) -> mKeyDown.onTouchEvent(event));
@@ -562,6 +591,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public void requestPlayer(VodPlayRequest request) {
+        stopPrebuffering();
         cancelNetdiskLogin();
         mViewModel.playerContent(request);
         showProgress();
@@ -580,6 +610,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public void prepareSource(Vod item) {
+        stopPrebuffering();
         getIntent().putExtra("key", item.getSiteKey());
         getIntent().putExtra("pic", item.getPic());
         getIntent().putExtra("id", item.getId());
@@ -595,6 +626,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public void stopPlaybackForRefresh() {
+        stopPrebuffering();
         player().stop();
         player().clear();
         mClock.setCallback(null);
@@ -603,6 +635,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public void resetPlaybackForError(String msg) {
+        stopPrebuffering();
         mBinding.swipeLayout.setEnabled(true);
         PlaybackReset.afterError(player(), () -> mClock.setCallback(null));
         showError(msg);
@@ -615,6 +648,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public void startPlayback(Result result, boolean useParse, long startPositionMs, MediaMetadata metadata) {
+        stopPrebuffering();
         startPlayer(getHistoryKey(), result, useParse, getSite().getTimeout(), startPositionMs, metadata);
     }
 
@@ -724,6 +758,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         mBinding.control.action.opening.setText(history.getOpening() <= 0 ? getString(R.string.play_op) : Util.timeMs(history.getOpening()));
         mBinding.control.action.ending.setText(history.getEnding() <= 0 ? getString(R.string.play_ed) : Util.timeMs(history.getEnding()));
         player().setSpeed(SpeedSetting.getPlayback());
+        updateSpeedControl(player().getSpeed());
         setScale(getScale());
     }
 
@@ -959,10 +994,15 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     private void checkPlay() {
+        if (controller() == null || service() == null) return;
         setR1Callback();
-        if (player().isPlaying()) onPaused();
+        if (willPlay()) onPaused();
         else if (player().isEmpty()) onRefresh();
         else onPlay();
+    }
+
+    private boolean willPlay() {
+        return controller() != null && !isIdle() && !isEnded() && controller().getPlayWhenReady();
     }
 
     private void checkNext() {
@@ -1042,14 +1082,68 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     private void onSpeed() {
+        if (service() == null) return;
         SpeedSettingDialog.create().player(player()).save(true).show(this);
         hideControl();
     }
 
     private boolean onSpeedLong() {
+        if (service() == null) return false;
         SpeedSetting.putPlayback(PlaybackAction.toggleSpeed(player(), mBinding.widget.message));
         setR1Callback();
         return true;
+    }
+
+    private void updateSpeedControl(float speed) {
+        String label = SpeedSetting.format(speed);
+        mBinding.control.compactSpeed.setText(label);
+        mBinding.control.action.speed.setText(label);
+        String description = getString(R.string.play_speed_hint, label);
+        mBinding.control.compactSpeed.setContentDescription(description);
+        mBinding.control.action.speed.setContentDescription(description);
+    }
+
+    private boolean canPrebuffer() {
+        return controller() != null && hasPlaybackSource() && player().isVod() && player().getDuration() > 0 && !isIdle() && !isEnded();
+    }
+
+    private void onBuffer() {
+        if (!canPrebuffer()) return;
+        if (prebuffering) {
+            onPlay();
+            return;
+        }
+        prebuffering = true;
+        player().pause();
+        App.removeCallbacks(mR1);
+        updateBufferControl();
+    }
+
+    private void stopPrebuffering() {
+        if (!prebuffering) return;
+        prebuffering = false;
+        updateBufferControl();
+        if (isVisible(mBinding.control.getRoot())) setR1Callback();
+    }
+
+    private void updateBufferControl() {
+        App.removeCallbacks(updateBuffer);
+        boolean available = canPrebuffer();
+        if (!available) prebuffering = false;
+        String label = getString(R.string.play_buffer_start);
+        if (prebuffering) {
+            Player engine = player().getPlayer();
+            long buffered = Math.max(0, engine.getBufferedPosition() - engine.getCurrentPosition());
+            label = getString(R.string.play_buffer_resume, buffered / 1000);
+            if (getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED)) App.post(updateBuffer, 1000);
+        }
+        int visibility = isLivePlayback() ? View.GONE : View.VISIBLE;
+        for (TextView view : new TextView[]{mBinding.control.compactBuffer, mBinding.control.action.buffer}) {
+            view.setVisibility(visibility);
+            view.setEnabled(available);
+            view.setAlpha(available ? 1f : 0.55f);
+            if (!TextUtils.equals(view.getText(), label)) view.setText(label);
+        }
     }
 
     private void onReset() {
@@ -1321,6 +1415,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         mBinding.control.right.rotate.setVisibility(isFullscreen() && !isLock() ? View.VISIBLE : View.GONE);
         mBinding.control.keep.setVisibility(mHistory == null || isFullscreen() ? View.GONE : View.VISIBLE);
         mBinding.control.action.getRoot().setVisibility(isFullscreen() ? View.VISIBLE : View.GONE);
+        mBinding.control.compactActions.setVisibility(isFullscreen() ? View.GONE : View.VISIBLE);
+        updateBufferControl();
         // 竖屏小窗：进度条右侧的全屏按钮；全屏：按钮栏最右侧的退出全屏按钮（action.full，随按钮栏显示）
         mBinding.control.full.setVisibility(isFullscreen() ? View.GONE : View.VISIBLE);
         mBinding.control.right.lock.setVisibility(isFullscreen() ? View.VISIBLE : View.GONE);
@@ -1331,6 +1427,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         mBinding.control.bottom.setVisibility(isLock() ? View.GONE : View.VISIBLE);
         mBinding.control.back.setVisibility(isLock() ? View.GONE : View.VISIBLE);
         mBinding.control.top.setVisibility(isLock() ? View.GONE : View.VISIBLE);
+        updatePlayControl();
         mBinding.control.getRoot().setVisibility(View.VISIBLE);
         setR1Callback();
     }
@@ -1355,7 +1452,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     private void setR1Callback() {
-        if (isScrubbing()) return;
+        if (isScrubbing() || prebuffering) return;
         App.post(mR1, Constant.INTERVAL_HIDE);
     }
 
@@ -1499,7 +1596,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     protected void onStateChanged(int state) {
         switch (state) {
             case Player.STATE_BUFFERING:
-                showProgress();
+                updateBufferingIndicator();
                 mClock.setCallback(null);
                 break;
             case Player.STATE_READY:
@@ -1512,20 +1609,37 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                 hideProgress();
                 setR1Callback();
                 mVod.playbackEnded();
-                updatePlayControl(false);
                 mClock.setCallback(null);
                 break;
         }
+        updatePlayControl();
+        updateBufferControl();
     }
 
     @Override
-    protected void onPlayingChanged(boolean isPlaying) {
-        if (isPlaying || isPaused()) updatePlayControl(isPlaying);
+    public void onPlaybackParametersChanged(@NonNull PlaybackParameters playbackParameters) {
+        if (isOwner()) updateSpeedControl(playbackParameters.speed);
     }
 
-    private void updatePlayControl(boolean isPlaying) {
-        mBinding.control.play.setImageResource(isPlaying ? androidx.media3.ui.R.drawable.exo_icon_pause : androidx.media3.ui.R.drawable.exo_icon_play);
-        mPiP.update(this, isPlaying);
+    @Override
+    public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+        if (!isOwner()) return;
+        player().setStartupTimeoutPaused(!playWhenReady);
+        if (playWhenReady) stopPrebuffering();
+        if (isBuffering()) updateBufferingIndicator();
+        updatePlayControl();
+    }
+
+    private void updateBufferingIndicator() {
+        if (willPlay()) showProgress();
+        else hideProgress();
+    }
+
+    private void updatePlayControl() {
+        boolean willPlay = willPlay();
+        mBinding.control.play.setImageResource(willPlay ? androidx.media3.ui.R.drawable.exo_icon_pause : androidx.media3.ui.R.drawable.exo_icon_play);
+        mBinding.control.play.setContentDescription(getText(willPlay ? androidx.media3.ui.R.string.exo_controls_pause_description : androidx.media3.ui.R.string.exo_controls_play_description));
+        mPiP.update(this, willPlay);
     }
 
     @Override
@@ -1614,6 +1728,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     private void onPlay() {
+        stopPrebuffering();
         if (mHistory != null && isEnded()) controller().seekTo(mHistory.getOpening());
         if (!player().isEmpty() && isIdle()) controller().prepare();
         controller().play();
@@ -1735,7 +1850,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         if (isLock()) return;
         if (!isFullscreen()) {
             enterFullscreen();
-        } else if (player().isPlaying()) {
+        } else if (willPlay()) {
             showControl();
             onPaused();
         } else {
@@ -1763,7 +1878,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (isRedirect()) return;
+        if (isRedirect() || prebuffering) return;
         if (isLock()) App.post(this::onLock, 500);
         if (service() != null && player().haveTrack(C.TRACK_TYPE_VIDEO)) mPiP.enter(this, player().getVideoWidth(), player().getVideoHeight(), getScale());
     }
@@ -1777,6 +1892,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     private void onEnterPictureInPicture() {
+        pictureInPicture = new WeakReference<>(this);
         if (!isFullscreen()) setVideoView(true);
         dismissDialogs();
         hideControl();
@@ -1784,9 +1900,9 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     private void onExitPictureInPicture() {
+        if (pictureInPicture.get() == this) pictureInPicture.clear();
         if (!isFullscreen()) setVideoView(false);
         syncDanmakuEnabled();
-        if (isStop()) finish();
     }
 
     @Override
@@ -1808,7 +1924,12 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         super.onStart();
         mClock.stop().start();
         setAudioOnly(false);
-        setStop(false);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        updateBufferControl();
     }
 
     @Override
@@ -1816,7 +1937,19 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         super.onStop();
         saveHistory(false);
         if (PlayerSetting.isBackgroundOff()) mClock.stop();
-        if (!isAudioOnly()) setStop(true);
+        App.removeCallbacks(updateBuffer);
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        Bundle video = new Bundle();
+        video.putString("key", getKey());
+        video.putString("id", getId());
+        video.putString("name", getVodName());
+        video.putString("pic", getPic());
+        outState.putBundle("video", video);
+        outState.putBoolean("fullscreen", isFullscreen() || restoreFullscreen);
     }
 
     @Override
@@ -1834,13 +1967,14 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     protected void onDestroy() {
+        if (pictureInPicture.get() == this) pictureInPicture.clear();
         cancelNetdiskLogin();
         mClock.release();
         saveHistory(true);
         Timer.get().reset();
         DanmakuApi.cancel();
         RefreshEvent.keep();
-        App.removeCallbacks(mR1, mR2, mR3, mR4);
+        App.removeCallbacks(mR1, mR2, mR3, mR4, updateBuffer);
         super.onDestroy();
     }
 }

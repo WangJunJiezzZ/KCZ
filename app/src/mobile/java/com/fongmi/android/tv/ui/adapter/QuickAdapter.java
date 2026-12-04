@@ -66,7 +66,9 @@ public class QuickAdapter extends RecyclerView.Adapter<QuickAdapter.ViewHolder> 
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         Vod item = mItems.get(position);
         holder.binding.name.setText(item.getName());
+        holder.binding.name.setSelected(true);
         holder.binding.site.setText(item.getSiteName());
+        holder.binding.site.setSelected(true);
         holder.binding.remark.setText(item.getRemarks());
         holder.binding.getRoot().setOnClickListener(v -> listener.onItemClick(item));
     }

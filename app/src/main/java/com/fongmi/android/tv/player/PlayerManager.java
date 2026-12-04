@@ -63,6 +63,7 @@ public class PlayerManager implements ParseCallback {
     private Danmaku pendingDanmaku;
     private long pendingDanmakuAt;
     private long pendingStartPositionMs;
+    private long startupTimeoutMs = C.TIME_UNSET;
     private boolean danmakuEnabled;
     private boolean initTrack;
     private int retry;
@@ -438,8 +439,15 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void reset() {
+        startupTimeoutMs = C.TIME_UNSET;
         App.removeCallbacks(runnable);
         retry = 0;
+    }
+
+    public void setStartupTimeoutPaused(boolean paused) {
+        if (startupTimeoutMs == C.TIME_UNSET) return;
+        if (paused) App.removeCallbacks(runnable);
+        else App.post(runnable, startupTimeoutMs);
     }
 
     public void clear() {
@@ -489,6 +497,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void onPlayTimeout() {
+        startupTimeoutMs = C.TIME_UNSET;
         callback.onError(ResUtil.getString(R.string.error_play_timeout));
         stop();
     }
@@ -543,7 +552,8 @@ public class PlayerManager implements ParseCallback {
         applyPendingDanmaku();
         engine.start(spec, startPositionMs);
         notifyDanmakuSourceChanged();
-        App.post(runnable, timeout);
+        startupTimeoutMs = timeout;
+        App.post(runnable, startupTimeoutMs);
         callback.onPrepare();
     }
 

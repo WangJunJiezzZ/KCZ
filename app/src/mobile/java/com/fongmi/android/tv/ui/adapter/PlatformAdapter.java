@@ -4,6 +4,9 @@ import android.view.LayoutInflater;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.LifecycleOwner;
+import androidx.lifecycle.ViewTreeLifecycleOwner;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
@@ -48,11 +51,23 @@ public class PlatformAdapter extends RecyclerView.Adapter<PlatformAdapter.ViewHo
         holder.binding.wordmark.setText(item.getWordmark());
         holder.binding.wordmark.setTextColor(item.getColor());
         holder.binding.slogan.setText(item.getSlogan());
+        holder.binding.getRoot().setOnClickListener(v -> PlatformActivity.start(v.getContext(), item.getKey()));
+        if (holder.itemView.isAttachedToWindow()) loadCover(holder);
+    }
+
+    @Override
+    public void onViewAttachedToWindow(@NonNull ViewHolder holder) {
+        loadCover(holder);
+    }
+
+    private void loadCover(ViewHolder holder) {
+        Platform item = holder.item;
+        LifecycleOwner owner = ViewTreeLifecycleOwner.get(holder.itemView);
+        if (item == null || owner == null) return;
         item.cover(url -> {
-            if (holder.item != item || url.isEmpty()) return;
+            if (holder.item != item || url.isEmpty() || !holder.itemView.isAttachedToWindow() || owner.getLifecycle().getCurrentState() == Lifecycle.State.DESTROYED) return;
             Glide.with(holder.binding.image).load(Backdrop.sized(url, "w780")).centerCrop().into(holder.binding.image);
         });
-        holder.binding.getRoot().setOnClickListener(v -> PlatformActivity.start(v.getContext(), item.getKey()));
     }
 
     @Override

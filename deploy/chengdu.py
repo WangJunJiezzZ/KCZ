@@ -21,6 +21,9 @@ WEB_ROOTS = (Path("/opt/kcz-web"), Path("/opt/kcz-flower"))
 SERVICES = ("kcz-web.service", "kcz-flower-web.service")
 PORTS = (8765, 18765)
 UPDATE = Path("/srv/kcz/update")
+OFFICIAL = Path("/srv/kcz/official")
+OFFICIAL_URL = "https://8.137.148.214/official/"
+OFFICIAL_FILES = ("site.css", "motion.js", "index.html")
 STATE = Path("/var/lib/kcz-deploy")
 MODES = ("leanback", "mobile")
 APKS = {
@@ -46,7 +49,13 @@ def checksum(path):
         return hashlib.file_digest(artifact, "sha256").hexdigest()
 
 
-def unpack(destination, *, web):
+def unpack(destination, *, kind):
+    web = kind == "web"
+    max_entries, limit = {
+        "web": (12000, 120 * 1024 * 1024),
+        "app": (5, 750 * 1024 * 1024),
+        "official": (len(OFFICIAL_FILES), 1024 * 1024),
+    }[kind]
     total = 0
     entries = 0
     with tarfile.open(fileobj=sys.stdin.buffer, mode="r|gz" if web else "r|") as archive:
@@ -58,13 +67,13 @@ def unpack(destination, *, web):
                 raise ValueError("Invalid archive path")
             if web:
                 allowed = path.parts[0] == "web" and path.parts[1:2] != ("data",)
-                limit = 120 * 1024 * 1024
+            elif kind == "official":
+                allowed = item.name in OFFICIAL_FILES
             else:
                 allowed = item.name in APKS | {"SHA256SUMS"}
-                limit = 750 * 1024 * 1024
             if not allowed or not (item.isfile() or (web and item.isdir())):
                 raise ValueError(f"Unexpected archive entry: {path}")
-            if entries > (12000 if web else 5) or total > limit:
+            if entries > max_entries or total > limit:
                 raise ValueError("Release archive exceeds its size limit")
             target = destination.joinpath(*path.parts)
             if item.isdir():
@@ -111,7 +120,7 @@ def switch(root, target, scratch):
 
 
 def deploy_web(stage, sha, check_only):
-    unpack(stage, web=True)
+    unpack(stage, kind="web")
     web = stage / "web"
     for required in (
         "server.mjs", "package-lock.json", "dist/index.html", "dist/app.js",
@@ -159,6 +168,34 @@ def deploy_web(stage, sha, check_only):
     print(f"Web release active: {sha}")
 
 
+def deploy_official(stage, sha):
+    unpack(stage, kind="official")
+    expected = {}
+    for filename in OFFICIAL_FILES:
+        artifact = stage / filename
+        if not artifact.stat().st_size:
+            raise ValueError(f"Empty official site file: {filename}")
+        expected[filename] = checksum(artifact)
+
+    previous = stage / "previous"
+    previous.mkdir()
+    for filename in OFFICIAL_FILES:
+        os.link(OFFICIAL / filename, previous / filename)
+
+    try:
+        for filename in OFFICIAL_FILES:
+            os.replace(stage / filename, OFFICIAL / filename)
+        for filename, digest in expected.items():
+            route = "" if filename == "index.html" else filename
+            if hashlib.sha256(fetch(OFFICIAL_URL + route)).hexdigest() != digest:
+                raise ValueError(f"Unexpected hosted official site file: {filename}")
+    except BaseException:
+        for filename in reversed(OFFICIAL_FILES):
+            os.replace(previous / filename, OFFICIAL / filename)
+        raise
+    print(f"Official site release active: {sha}")
+
+
 def check_apks(stage):
     hashes = {}
     for line in (stage / "SHA256SUMS").read_text(encoding="ascii").splitlines():
@@ -189,7 +226,7 @@ def verify_apk_downloads(code, artifacts):
 
 
 def deploy_app(stage, sha, code, name, check_only):
-    unpack(stage, web=False)
+    unpack(stage, kind="app")
     artifacts = check_apks(stage)
     current = {mode: manifest(mode) for mode in MODES}
     if check_only:
@@ -256,7 +293,8 @@ def main():
         return
     web = re.fullmatch(rf"(web|web-check) ({SHA})", request)
     app = re.fullmatch(rf"(app|app-check) ({SHA}) ([1-9][0-9]{{0,9}}) ({VERSION_NAME})", request)
-    if not (web or app):
+    official = re.fullmatch(rf"official ({SHA})", request)
+    if not (web or app or official):
         raise ValueError("Unsupported deploy command")
 
     os.umask(0o022)
@@ -266,6 +304,8 @@ def main():
             stage = Path(directory)
             if web:
                 deploy_web(stage, web[2], web[1] == "web-check")
+            elif official:
+                deploy_official(stage, official[1])
             else:
                 deploy_app(stage, app[2], int(app[3]), app[4], app[1] == "app-check")
 

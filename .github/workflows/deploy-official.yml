@@ -1,0 +1,35 @@
+name: 部署下载官网到成都
+
+on:
+  push:
+    branches: [custom]
+    paths:
+      - 'kanchuizi-site/index.html'
+      - 'kanchuizi-site/site.css'
+      - 'kanchuizi-site/motion.js'
+      - '.github/workflows/deploy-official.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chengdu-official
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: custom
+          persist-credentials: false
+      - name: 同步下载官网
+        env:
+          KCZ_DEPLOY_CONNECTION: ${{ secrets.KCZ_DEPLOY_CONNECTION }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          source deploy/ssh.sh
+          tar -C kanchuizi-site -cf - index.html site.css motion.js | kcz_deploy "official $sha"

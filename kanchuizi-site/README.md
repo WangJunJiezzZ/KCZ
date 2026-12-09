@@ -4,6 +4,6 @@
 
 每个按钮下方的二维码内嵌在 `index.html` 中，编码对应的 APK 下载地址。下载地址变更时，同步重新生成对应的二维码。
 
-生产入口为 `https://8.137.148.214/official/`。先提交并推送官网代码，待确认后再从对应提交同步三个静态文件到 `/srv/kcz/official/`。
+生产入口为 `https://8.137.148.214/official/`。推送三个静态文件的改动到 `custom` 分支，GitHub Actions 的「部署下载官网到成都」会将最新版本同步到 `/srv/kcz/official/`，并通过 HTTPS 核对发布文件。
 
 首次配置官网入口时，将 `deploy/nginx.conf` 引入 HTTPS 虚拟主机，然后运行 `nginx -t` 并重新加载 Nginx。仅更新静态文件时无需重新加载。

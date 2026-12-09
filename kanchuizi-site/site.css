@@ -15,9 +15,11 @@ body { margin: 0; }
   display: grid;
   min-block-size: 100vh;
   min-block-size: 100svh;
-  place-items: center;
+  grid-template-rows: auto 1fr;
+  justify-items: center;
+  gap: clamp(24px, 4vh, 40px);
   overflow: hidden;
-  padding: 56px 20px 76px;
+  padding: 20px clamp(16px, 4vw, 40px) 80px;
   background: radial-gradient(ellipse at 52% 42%, #1c1328, #100d16 66%);
 }
 
@@ -62,18 +64,44 @@ body { margin: 0; }
 .motion-ready .light::after { animation: horizon 9s ease-in-out infinite alternate; }
 .motion-paused .light::before, .motion-paused .light::after { animation-play-state: paused; }
 
-.intro { text-align: center; }
+.site-header, .intro { inline-size: min(100%, 46rem); }
+
+.site-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #ffffff26;
+  color: #c9bfd4;
+  font-size: .875rem;
+}
+
+.site-header a {
+  display: inline-flex;
+  min-block-size: 44px;
+  align-items: center;
+  gap: 8px;
+  color: #faf7fd;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.site-header a:hover { color: #e5bbff; }
+.site-header a span { color: #e5bbff; }
+
+.intro { align-self: center; }
+.intro h1, .tagline { text-align: center; }
 .intro h1 {
   margin: 0;
-  padding-inline-end: .025em;
-  font-size: clamp(4rem, 10vw, 7rem);
+  font-size: clamp(3rem, 9vw, 5.5rem);
   font-weight: 690;
   letter-spacing: -.025em;
   line-height: 1.13;
 }
 
-.intro p {
-  margin: 19px 0 0;
+.tagline {
+  margin: 12px 0 0;
   color: #c9bfd4;
   font-size: clamp(1rem, 2vw, 1.0625rem);
   line-height: 1.6;
@@ -81,16 +109,63 @@ body { margin: 0; }
 
 .downloads {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 148px));
-  justify-content: center;
-  gap: clamp(12px, 4vw, 24px);
-  margin-top: 34px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 30px;
 }
 
 .download-option {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: clamp(14px, 3vw, 22px);
+  border: 1px solid #ffffff2c;
+  border-radius: 16px;
+  background: #21182b;
+}
+
+.download-details {
+  display: grid;
+  justify-items: start;
+  gap: 9px;
+}
+
+.download-option h2, .install-heading h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.download-option h2 span { white-space: nowrap; }
+
+.device-icon {
+  position: relative;
+  display: block;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+  color: #e0c4fa;
+}
+
+.phone-icon { inline-size: 10px; block-size: 16px; }
+.tv-icon { inline-size: 17px; block-size: 12px; margin-block-end: 4px; }
+.tv-icon::after {
+  position: absolute;
+  inset: auto 3px -4px;
+  border-bottom: 1.5px solid currentColor;
+  content: '';
+}
+
+.download-scan {
+  display: grid;
   justify-items: center;
-  gap: 12px;
+  gap: 5px;
+  margin: 0;
+}
+
+.download-scan figcaption {
+  color: #c9bfd4;
+  font-size: .8125rem;
 }
 
 .download-qr {
@@ -101,36 +176,66 @@ body { margin: 0; }
   background: #fff;
 }
 
-.intro .scan-hint {
-  margin-top: 12px;
+.install-guide {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid #ffffff26;
+  line-height: 1.55;
+}
+
+.install-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.install-heading p, .install-guide dd {
+  margin: 0;
+  color: #c9bfd4;
   font-size: .875rem;
 }
 
-.downloads a {
-  display: inline-flex;
-  inline-size: 100%;
-  min-block-size: 48px;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding-inline: 10px;
-  border: 1px solid #ffffff2c;
-  border-radius: 999px;
-  background: #21182b;
-  color: inherit;
-  font-size: .9375rem;
-  font-weight: 570;
-  text-decoration: none;
-  transition: background-color 200ms, border-color 200ms;
+.install-guide dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+  margin: 8px 0 0;
 }
 
-.downloads a:is(:hover, :focus-visible) { border-color: #b391c9; background: #352740; }
+.install-guide dl > div {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px;
+  font-size: .875rem;
+}
+
+.install-guide dt { font-weight: 600; }
+
+.downloads a {
+  display: inline-flex;
+  min-block-size: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-inline: 12px;
+  border-radius: 8px;
+  background: #e9d3fa;
+  color: #261535;
+  font-size: .875rem;
+  font-weight: 650;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 200ms;
+}
+
+.downloads a:hover { background: #f5e6ff; }
 .download-icon {
   position: relative;
   flex: none;
   width: 13px;
   height: 14px;
-  border-bottom: 1.5px solid #e0c4fa;
+  border-bottom: 1.5px solid currentColor;
   transition: transform 200ms;
 }
 .download-icon::before, .download-icon::after {
@@ -138,13 +243,14 @@ body { margin: 0; }
   left: 50%;
   content: '';
 }
-.download-icon::before { top: 0; height: 8px; border-left: 1.5px solid #e0c4fa; transform: translateX(-50%); }
-.download-icon::after { top: 3px; width: 6px; height: 6px; border: solid #e0c4fa; border-width: 0 1.5px 1.5px 0; transform: translateX(-50%) rotate(45deg); }
+.download-icon::before { top: 0; height: 8px; border-left: 1.5px solid currentColor; transform: translateX(-50%); }
+.download-icon::after { top: 3px; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateX(-50%) rotate(45deg); }
 .downloads a:hover .download-icon { transform: translateY(2px); }
 
-.intro h1, .intro p, .downloads { animation: enter 650ms cubic-bezier(.2, .7, .2, 1) both; }
-.intro p { animation-delay: 80ms; }
+.intro h1, .tagline, .downloads, .install-guide { animation: enter 650ms cubic-bezier(.2, .7, .2, 1) both; }
+.tagline { animation-delay: 80ms; }
 .downloads { animation-delay: 150ms; }
+.install-guide { animation-delay: 215ms; }
 
 .motion-toggle:not([hidden]) {
   position: absolute;
@@ -177,6 +283,15 @@ body { margin: 0; }
 }
 @keyframes ambient { to { transform: translate(-47%, -35%) scale(1.06) rotate(-6deg); } }
 @keyframes horizon { to { transform: translate(-49%, 22%) rotate(-6deg); } }
+
+@media (max-width: 38rem) {
+  .downloads, .install-guide dl { grid-template-columns: minmax(0, 1fr); }
+  .downloads { margin-top: 22px; }
+}
+
+@media (max-width: 26rem) {
+  .download-qr { inline-size: 82px; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

@@ -13,14 +13,24 @@
   <main class="hero">
     <div class="light" aria-hidden="true"></div>
 
+    <header class="site-header">
+      <span>应用下载</span>
+      <a href="https://8.137.148.214/">网页版 <span aria-hidden="true">↗</span></a>
+    </header>
+
     <div class="intro">
       <h1>看锤子</h1>
-      <p>为手机与电视打造的简洁媒体体验。</p>
+      <p class="tagline">为手机与电视打造的简洁媒体体验。</p>
       <div class="downloads" aria-label="下载看锤子">
         <div class="download-option">
-          <a href="https://8.137.148.214/download/mobile-arm64_v8a.apk" download aria-label="下载 Android 版 APK">Android 版 <span class="download-icon" aria-hidden="true"></span></a>
-          <svg class="download-qr" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 41 41" width="123" height="123" role="img" aria-label="Android 手机版 APK 下载二维码" shape-rendering="crispEdges">
-            <path fill="none" stroke="#000" d="
+          <div class="download-details">
+            <span class="device-icon phone-icon" aria-hidden="true"></span>
+            <h2>Android 手机版</h2>
+            <a href="https://8.137.148.214/download/mobile-arm64_v8a.apk" download aria-label="下载 Android 手机版 APK">下载 APK <span class="download-icon" aria-hidden="true"></span></a>
+          </div>
+          <figure class="download-scan">
+            <svg class="download-qr" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 41 41" width="123" height="123" role="img" aria-label="Android 手机版 APK 下载二维码" shape-rendering="crispEdges">
+              <path fill="none" stroke="#000" d="
               M4 4.5h7M12 4.5h1M14 4.5h1M18 4.5h5M24 4.5h1M27 4.5h2M30 4.5h7
               M4 5.5h1M10 5.5h1M15 5.5h2M20 5.5h2M23 5.5h4M30 5.5h1M36 5.5h1
               M4 6.5h1M6 6.5h3M10 6.5h1M15 6.5h1M17 6.5h1M19 6.5h2M24 6.5h3M28 6.5h1M30 6.5h1M32 6.5h3M36 6.5h1
@@ -54,13 +64,20 @@
               M4 34.5h1M6 34.5h3M10 34.5h1M13 34.5h1M15 34.5h2M20 34.5h1M22 34.5h1M24 34.5h3M28 34.5h1M30 34.5h4
               M4 35.5h1M10 35.5h1M13 35.5h1M15 35.5h1M18 35.5h1M21 35.5h2M25 35.5h2M28 35.5h3
               M4 36.5h7M12 36.5h1M14 36.5h2M17 36.5h1M19 36.5h1M21 36.5h1M23 36.5h3M28 36.5h1M30 36.5h1M36 36.5h1
-            "/>
-          </svg>
+              "/>
+            </svg>
+            <figcaption>扫码下载</figcaption>
+          </figure>
         </div>
         <div class="download-option">
-          <a href="https://8.137.148.214/download/leanback-arm64_v8a.apk" download aria-label="下载电视版 APK">电视版 <span class="download-icon" aria-hidden="true"></span></a>
-          <svg class="download-qr" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 41 41" width="123" height="123" role="img" aria-label="电视版 APK 下载二维码" shape-rendering="crispEdges">
-            <path fill="none" stroke="#000" d="
+          <div class="download-details">
+            <span class="device-icon tv-icon" aria-hidden="true"></span>
+            <h2><span>Android TV</span> 电视版</h2>
+            <a href="https://8.137.148.214/download/leanback-arm64_v8a.apk" download aria-label="下载电视版 APK">下载 APK <span class="download-icon" aria-hidden="true"></span></a>
+          </div>
+          <figure class="download-scan">
+            <svg class="download-qr" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 41 41" width="123" height="123" role="img" aria-label="电视版 APK 下载二维码" shape-rendering="crispEdges">
+              <path fill="none" stroke="#000" d="
               M4 4.5h7M12 4.5h4M18 4.5h5M24 4.5h1M27 4.5h2M30 4.5h7
               M4 5.5h1M10 5.5h1M13 5.5h1M16 5.5h1M20 5.5h5M26 5.5h1M30 5.5h1M36 5.5h1
               M4 6.5h1M6 6.5h3M10 6.5h1M14 6.5h2M17 6.5h1M19 6.5h4M24 6.5h3M28 6.5h1M30 6.5h1M32 6.5h3M36 6.5h1
@@ -94,11 +111,29 @@
               M4 34.5h1M6 34.5h3M10 34.5h1M18 34.5h1M20 34.5h1M22 34.5h1M24 34.5h3M28 34.5h1M30 34.5h5
               M4 35.5h1M10 35.5h1M17 35.5h2M21 35.5h2M25 35.5h2M28 35.5h1
               M4 36.5h7M12 36.5h1M18 36.5h2M21 36.5h1M23 36.5h3M27 36.5h2M30 36.5h1M36 36.5h1
-            "/>
-          </svg>
+              "/>
+            </svg>
+            <figcaption>扫码下载</figcaption>
+          </figure>
         </div>
       </div>
-      <p class="scan-hint">用手机相机扫码下载</p>
+
+      <section class="install-guide" aria-labelledby="install-title">
+        <div class="install-heading">
+          <h2 id="install-title">安装说明</h2>
+          <p>本页提供 ARM64 安装包</p>
+        </div>
+        <dl>
+          <div>
+            <dt>手机</dt>
+            <dd>下载后打开 APK，按系统提示安装。</dd>
+          </div>
+          <div>
+            <dt>电视</dt>
+            <dd>把 APK 拷到 U 盘，插入电视后用文件管理器打开。</dd>
+          </div>
+        </dl>
+      </section>
     </div>
 
     <button class="motion-toggle" type="button" aria-label="暂停动效" aria-pressed="false" hidden>

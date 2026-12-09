@@ -22,7 +22,7 @@ SERVICES = ("kcz-web.service", "kcz-flower-web.service")
 PORTS = (8765, 18765)
 UPDATE = Path("/srv/kcz/update")
 OFFICIAL = Path("/srv/kcz/official")
-OFFICIAL_URL = "https://8.137.148.214/official/"
+OFFICIAL_URLS = ("https://governzz.xyz/", "https://8.137.148.214/official/")
 OFFICIAL_FILES = ("site.css", "motion.js", "index.html")
 STATE = Path("/var/lib/kcz-deploy")
 MODES = ("leanback", "mobile")
@@ -185,10 +185,11 @@ def deploy_official(stage, sha):
     try:
         for filename in OFFICIAL_FILES:
             os.replace(stage / filename, OFFICIAL / filename)
-        for filename, digest in expected.items():
-            route = "" if filename == "index.html" else filename
-            if hashlib.sha256(fetch(OFFICIAL_URL + route)).hexdigest() != digest:
-                raise ValueError(f"Unexpected hosted official site file: {filename}")
+        for origin in OFFICIAL_URLS:
+            for filename, digest in expected.items():
+                url = origin if filename == "index.html" else origin + filename
+                if hashlib.sha256(fetch(url)).hexdigest() != digest:
+                    raise ValueError(f"Unexpected hosted official site file: {url}")
     except BaseException:
         for filename in reversed(OFFICIAL_FILES):
             os.replace(previous / filename, OFFICIAL / filename)

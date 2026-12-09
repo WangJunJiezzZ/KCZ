@@ -10,13 +10,14 @@ export function httpUrl(value, base) {
 
 export function readSources(data, base) {
   const records = Array.isArray(data?.sites) ? data.sites : [];
+  const catalogRoot = httpUrl('./catalog/', base);
   const sources = [];
   for (const record of records) {
     if (!record || ![0, 1, '0', '1'].includes(record.type)) continue;
     const url = httpUrl(record.api, base);
     if (!url) continue;
     const type = Number(record.type);
-    const builtin = base && url.origin === new URL(base).origin && url.pathname.startsWith('/catalog/');
+    const builtin = Boolean(catalogRoot && url.origin === catalogRoot.origin && url.pathname.startsWith(catalogRoot.pathname));
     sources.push({ id: type + ':' + url.href, name: String(record.name || url.hostname), url: url.href, type, builtin });
   }
   return { sources, skipped: records.length - sources.length };

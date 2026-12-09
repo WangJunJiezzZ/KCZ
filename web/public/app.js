@@ -637,7 +637,7 @@ async function openTitle(source, item, options = {}) {
   setPlayerState('loading', '正在加载影片…');
   const retryTitle = () => openTitle(source, item, options);
   try {
-    const flower = source.builtin && new URL(source.url).pathname === '/catalog/huajuan';
+    const flower = source.builtin && new URL(source.url).pathname === new URL('./catalog/huajuan', document.baseURI).pathname;
     const details = await loadTitle(source, item, AbortSignal.any([signal, AbortSignal.timeout(flower ? 71000 : 18000)]));
     if (signal.aborted) return;
     if (!details || (source.builtin && normalizedTitle(item.title) !== normalizedTitle(details.title))) {

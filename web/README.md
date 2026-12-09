@@ -27,6 +27,8 @@ npm start
 
 原有 HTTP 入口提供九个内置片源。对访客开放花卷时，将独立的 HTTPS 网页服务设为 `KCZ_FLOWER_MODE=visitor`，并将 `KCZ_FLOWER_HTTPS_ORIGIN` 设为浏览器中的完整 HTTPS 源地址。Nginx 在该入口向仅监听回环地址的 Node 服务转发请求，并设置 `X-Forwarded-Proto: https`。站点可直接浏览，花卷的夸克扫码在点播时出现。
 
+成都的域名入口为 `https://governzz.xyz/web/`。Nginx 配置位于 `kanchuizi-site/deploy/governzz.xyz.conf`，将 `/web/` 代理到同一服务，保留花卷的 `/flower/` 和 `/media/huajuan/` 路由。为 HTTPS 服务追加域名时，在 systemd 中设置 `KCZ_FLOWER_HTTPS_ORIGINS=https://governzz.xyz`。此变量接受以空格分隔的完整 HTTPS 源地址，原有 `KCZ_FLOWER_HTTPS_ORIGIN` 继续生效。
+
 ## 片源接口
 
 内置片源使用供应商公开的采集接口，配置位于 `public/sources.json` 和 `catalog.mjs`。浏览器新增的兼容接口及浏览记录保存在当前浏览器。

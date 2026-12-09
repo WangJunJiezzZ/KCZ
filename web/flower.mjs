@@ -13,7 +13,10 @@ const bridgeOrigin = !visitorMode && Number.isInteger(bridgePort) && bridgePort 
 const bridgeMediaTypes = new Set(quarkFormats.values());
 const selectionRoute = /^\/flower-media\/([a-f0-9]{32})\/(original|4k|super)\.mp4$/;
 const playerPrefix = '/media/huajuan';
-const externalOrigin = process.env.KCZ_FLOWER_HTTPS_ORIGIN || '';
+const externalOrigins = new Set([
+  process.env.KCZ_FLOWER_HTTPS_ORIGIN,
+  ...(process.env.KCZ_FLOWER_HTTPS_ORIGINS || '').split(/\s+/),
+].filter(Boolean));
 const bridgeTokenFile = bridgeOrigin && process.env.KCZ_FLOWER_BRIDGE_TOKEN_FILE;
 const bridgeToken = bridgeTokenFile ? readFileSync(bridgeTokenFile, 'utf8').trim() : '';
 if (bridgeTokenFile && !/^[a-zA-Z0-9_-]{43}$/.test(bridgeToken)) {
@@ -21,10 +24,12 @@ if (bridgeTokenFile && !/^[a-zA-Z0-9_-]{43}$/.test(bridgeToken)) {
 }
 const bridgeHeaders = bridgeToken ? { Authorization: 'Bearer ' + bridgeToken } : {};
 
-if (externalOrigin && !/^https:\/\/[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(externalOrigin)) {
-  throw new Error('KCZ_FLOWER_HTTPS_ORIGIN must be an HTTPS origin');
+for (const origin of externalOrigins) {
+  if (!/^https:\/\/[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(origin)) {
+    throw new Error('Flower HTTPS origins must be complete HTTPS origins');
+  }
 }
-if (visitorMode && !externalOrigin) throw new Error('Flower visitor mode requires an HTTPS origin');
+if (visitorMode && !externalOrigins.size) throw new Error('Flower visitor mode requires an HTTPS origin');
 
 export const flowerSource = visitorMode || bridgeOrigin ? {
   name: '花卷 4K', type: 1, api: './catalog/huajuan'
@@ -86,7 +91,7 @@ export async function handleFlowerAction(incoming, response) {
   }).end(JSON.stringify({ message }));
   const origin = incoming.headers.origin;
   const authorizedOrigin = (!visitorMode && origin === 'http://' + incoming.headers.host) ||
-    (externalOrigin && origin === externalOrigin && incoming.headers['x-forwarded-proto'] === 'https');
+    (externalOrigins.has(origin) && incoming.headers['x-forwarded-proto'] === 'https');
   if (!flowerSource || !authorizedOrigin ||
       incoming.headers['sec-fetch-site'] !== 'same-origin' || incoming.headers['content-type'] !== 'application/json') {
     return reject(403, '请从花卷选集弹窗开始播放。');

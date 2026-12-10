@@ -57,6 +57,7 @@ jobs:
                       u=call(host,'POST',path+'/asset-upload-url',(201,),name,{'asset_name':asset,
                          'overwrite':False,'size':len(data),'ttl':1})
                       o=urlsplit(u['upload_url']); v=urlsplit(u['verify_url'])
+                      print('CNB sanitized upload endpoint:', o.scheme, o.hostname, 'has_query=', bool(o.query), 'verification host:', v.hostname, flush=True)
                       if (o.scheme!='https' or not o.hostname or o.netloc!=o.hostname or not o.query or o.fragment
                           or not o.hostname.endswith(('.myqcloud.com','.cnb.cool'))):
                           raise RuntimeError('CNB: upload hostname not in service allow-list')

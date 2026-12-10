@@ -58,13 +58,13 @@ jobs:
                          'overwrite':False,'size':len(data),'ttl':1})
                       o=urlsplit(u['upload_url']); v=urlsplit(u['verify_url'])
                       print('CNB sanitized upload endpoint:', o.scheme, o.hostname, 'has_query=', bool(o.query), 'verification host:', v.hostname, flush=True)
-                      if (o.scheme!='https' or not o.hostname or o.netloc!=o.hostname or not o.query or o.fragment
-                          or not o.hostname.endswith(('.myqcloud.com','.cnb.cool'))):
+                      if (o.scheme!='https' or not o.hostname or o.netloc!='asset.cnb.cool' or not o.path.startswith('/') or o.fragment
+                          or '..' in o.path):
                           raise RuntimeError('CNB: upload hostname not in service allow-list')
                       if ((v.scheme,v.netloc) not in (('', ''), ('https',host)) or v.fragment
                           or not v.path.startswith(path+'/asset-upload-confirmation/') or '..' in v.path):
                           raise RuntimeError('CNB: confirmation path mismatch')
-                      call(o.hostname,'PUT',o.path+'?'+o.query,(200,201,204),body=data,raw=True)
+                      call(o.hostname,'PUT',o.path+('?' + o.query if o.query else ''),(200,201,204),body=data,raw=True)
                       call(host,'POST',v.path+('?' + v.query if v.query else ''),(200,204),name)
                       updated=call(host,'GET',path,(200,),name)
                       assert updated.get('draft') is True

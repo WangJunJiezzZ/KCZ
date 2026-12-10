@@ -1,0 +1,87 @@
+name: 电视签名安装包双线草稿验收
+on:
+  push:
+    branches: [ci/tv-apk-draft-check]
+    paths: ['.github/workflows/tv-apk-draft-check.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  private-rehearsal:
+    if: github.ref == 'refs/heads/ci/tv-apk-draft-check'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48488640792
+          github-token: ${{ github.token }}
+          name: kcz-tv-universal-56111-validation
+          path: signed-build
+      - name: Verify and rehearse uploading the actual signed APK (private drafts only)
+        env:
+          CNB: ${{ secrets.KCZ_CNB_RELEASE_TOKEN }}
+          GH: ${{ secrets.KCZ_GH_MIRROR_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, http.client, json, os, re
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          apk=Path('signed-build/leanback-universal.apk')
+          size=apk.stat().st_size
+          with apk.open('rb') as f: expected=hashlib.file_digest(f,'sha256').hexdigest()
+          assert size==158370632 and expected=='0eddb9ed3188b23cf915b4efb926e39b68847676a9dbc68ef636a609dab16103'
+          print('Exact signed TV candidate validated before upload',size,flush=True)
+          tag='kcz-tv-apk-check-'+os.environ['GITHUB_RUN_ID']+'-'+os.environ['GITHUB_RUN_ATTEMPT']
+          def api(host,method,path,status,token=None,obj=None,send_apk=False):
+              assert host in {'api.github.com','uploads.github.com','api.cnb.cool','asset.cnb.cool'}
+              assert path.startswith('/') and not any(ord(c)<32 for c in path)
+              if token: assert (token=='CNB' and host=='api.cnb.cool') or (token=='GH' and host in {'api.github.com','uploads.github.com'})
+              headers={'User-Agent':'KCZ-TV-release-check','Accept':'application/json'}
+              if token: headers['Authorization']='Bearer '+os.environ[token]
+              c=http.client.HTTPSConnection(host,timeout=100)
+              try:
+                  if send_apk:
+                      headers.update({'Content-Type':'application/octet-stream','Content-Length':str(size)})
+                      with apk.open('rb') as f: c.request(method,path,f,headers)
+                  else:
+                      if obj is not None: headers['Content-Type']='application/json'
+                      c.request(method,path,json.dumps(obj).encode() if obj is not None else None,headers)
+                  r=c.getresponse();data=r.read(262145)
+                  if r.status not in status or len(data)>262144:
+                      raise RuntimeError(f'{host} {method}: HTTP {r.status}')
+                  if data and method!='DELETE' and host!='asset.cnb.cool' and r.getheader('Content-Type','').startswith('application/'):
+                      return json.loads(data)
+              finally: c.close()
+          for provider,host,root,commit in [
+              ('GH','api.github.com','/repos/WangJunJiezzZ/kcz-apk-downloads/releases','5b6743c040cb4b5841eabb95390748e36d4d14a8'),
+              ('CNB','api.cnb.cool','/governzz/apk-downloads/-/releases','08ec475d631c132220f572e40d5cfe6cd4415646')]:
+              d=api(host,'POST',root,(201,),provider,{'tag_name':tag,'target_commitish':commit,
+                    'name':'Temporary signed APK verification','draft':True,'prerelease':True,'make_latest':'false'})
+              ident=str(d.get('id',''))
+              assert d.get('draft') is True and d.get('tag_name')==tag and re.fullmatch(r'[A-Za-z0-9_-]+',ident)
+              path=root+'/'+ident
+              try:
+                  if provider=='GH':
+                      api('uploads.github.com','POST',path+'/assets?name='+apk.name,(201,),provider,send_apk=True)
+                      upload=api(host,'GET',path+'/assets',(200,),provider)
+                      assert len(upload)==1 and upload[0]['name']==apk.name and upload[0]['size']==size and upload[0]['digest']=='sha256:'+expected
+                  else:
+                      u=api(host,'POST',path+'/asset-upload-url',(201,),provider,{'asset_name':apk.name,'overwrite':False,'size':size,'ttl':1})
+                      o=urlsplit(u['upload_url']); v=urlsplit(u['verify_url'])
+                      assert o.scheme=='https' and o.netloc=='asset.cnb.cool' and not o.fragment and '..' not in o.path
+                      assert (v.scheme,v.netloc) in (('', ''),('https','api.cnb.cool')) and not v.fragment and v.path.startswith(path+'/asset-upload-confirmation/') and '..' not in v.path
+                      api(o.hostname,'PUT',o.path+('?' +o.query if o.query else ''),(200,201,204),send_apk=True)
+                      api(host,'POST',v.path+('?' +v.query if v.query else ''),(200,204),provider)
+                      uploaded=api(host,'GET',path,(200,),provider)
+                      assert uploaded['draft'] is True and len(uploaded['assets'])==1
+                      att=uploaded['assets'][0]; assert att['name']==apk.name and att['size']==size
+                      algo=att.get('hash_algo','').lower().replace('-','')
+                      if algo in ('sha256','sha1','md5') and att.get('hash_value'):
+                          with apk.open('rb') as f: assert att['hash_value'].lower()==hashlib.file_digest(f,algo).hexdigest()
+                          print('CNB provider checksum verified:',algo,flush=True)
+                  print(provider,'draft APK size verified',flush=True)
+              finally:
+                  api(host,'DELETE',path,(200,204),provider)
+                  print(provider,'temporary draft cleaned up',flush=True)
+          PY

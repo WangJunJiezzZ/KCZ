@@ -39,6 +39,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test/mobile-ota-56110' && inputs.notes == 'stage-56110' && inputs.verify_chengdu && !inputs.publish) }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -272,3 +273,41 @@ jobs:
           git commit -q -m "发布 $NAME"
           git push -q origin HEAD:release
           curl -fsS "https://purge.jsdelivr.net/gh/${GITHUB_REPOSITORY}@release/leanback.json" || true
+
+  stage_verified_mobile:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test/mobile-ota-56110' && inputs.notes == 'stage-56110' && inputs.verify_chengdu && !inputs.publish }}
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5bb9266101de5d20af126065eab252cc0a90a5a3
+          path: TV
+          persist-credentials: false
+      - name: Download previously verified run 56 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: kanchuizi-5.6.1.10-56
+          path: out
+          run-id: 48469802444
+          github-token: ${{ github.token }}
+      - name: Verify APKs before private staging
+        shell: bash
+        run: |
+          if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
+          fi
+          app_id=$(sed -n 's/^customAppId=//p' TV/gradle.properties | tr -d '\r ')
+          bash TV/deploy/verify-apks.sh out 56110 5.6.1.10 "$app_id"
+      - name: Send to Chengdu verification only
+        shell: bash
+        env:
+          KCZ_DEPLOY_CONNECTION: ${{ secrets.KCZ_DEPLOY_CONNECTION }}
+        run: |
+          source TV/deploy/ssh.sh
+          cd out
+          sha256sum -- *.apk > SHA256SUMS
+          tar -cf - -- *.apk SHA256SUMS | kcz_deploy 'app-check 5bb9266101de5d20af126065eab252cc0a90a5a3 56110 5.6.1.10'

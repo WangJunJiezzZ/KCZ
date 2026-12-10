@@ -1,0 +1,55 @@
+name: 电视下载线路权限预检
+on:
+  push:
+    branches: [ci/tv-mirror-preflight]
+    paths: ['.github/workflows/tv-mirror-preflight.yml']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/ci/tv-mirror-preflight' || github.ref == 'refs/heads/custom'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Validate credentials without creating releases
+        env:
+          CNB: ${{ secrets.KCZ_CNB_RELEASE_TOKEN }}
+          GH: ${{ secrets.KCZ_GH_MIRROR_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import datetime, http.client, json, os
+          def get(host, path, token_name):
+              token = os.environ.get(token_name)
+              if not token:
+                  raise SystemExit(f'{token_name}: missing Actions secret')
+              conn = http.client.HTTPSConnection(host, timeout=15)
+              try:
+                  conn.request('GET', path, headers={'Authorization': 'Bearer ' + token,
+                      'Accept': 'application/json', 'User-Agent': 'KCZ-TV-read-only-preflight'})
+                  r = conn.getresponse()
+                  if r.status != 200:
+                      raise SystemExit(f'{host}: HTTP {r.status}')
+                  data = r.read(256_001)
+                  if len(data) > 256_000:
+                      raise SystemExit(f'{host}: unexpected response size')
+                  return json.loads(data)
+              finally:
+                  conn.close()
+          info = get('api.cnb.cool', '/user/token/introspect', 'CNB')
+          scope = info.get('resource') or {}
+          writes = {s for s in info.get('scopes', []) if s.endswith((':rw', ':w'))}
+          if (scope.get('range'), scope.get('type'), scope.get('path')) != ('select','repo','governzz/apk-downloads') or writes != {'repo-release:rw'}:
+              raise SystemExit('CNB: unexpected release authorization')
+          expires = datetime.datetime.fromisoformat(info['expired_at'].replace('Z','+00:00'))
+          if expires <= datetime.datetime.now(datetime.timezone.utc):
+              raise SystemExit('CNB: token expired')
+          print('CNB: selected APK-only repository and Release write scope verified')
+          repo = 'WangJunJiezzZ/kcz-apk-downloads'
+          meta = get('api.github.com', '/repos/' + repo, 'GH')
+          if meta.get('full_name') != repo or meta.get('private') is not False:
+              raise SystemExit('GitHub: wrong mirror repository')
+          tree = get('api.github.com', '/repos/' + repo + '/contents', 'GH')
+          if {item['name'] for item in tree} != {'README.md'}:
+              raise SystemExit('GitHub: mirror should contain only README.md')
+          print('GitHub: authenticated read of the APK-only mirror passed')
+          PY

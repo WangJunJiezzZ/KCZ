@@ -1,0 +1,138 @@
+# Build and validate a TV candidate. This workflow never publishes, updates the website, or deploys.
+name: 电视通用包构建
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/tv-universal-pipeline]
+    paths: ['.github/workflows/build-tv-universal.yml']
+permissions:
+  contents: read
+jobs:
+  verify_tv_universal:
+    if: github.ref == 'refs/heads/custom' || github.ref == 'refs/heads/ci/tv-universal-pipeline'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: TV
+          persist-credentials: false
+      - name: 检出播放器内核源码 (FongMi/media)
+        uses: actions/checkout@v4
+        with:
+          repository: FongMi/media
+          ref: 3c2cbe8ac742c2fe15eff52f03eeb3b1b648848d
+          path: media
+      - name: 安装 JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 安装 Python 3.10（App 内置 Python 打包需要）
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: 配置 Gradle 缓存
+        uses: gradle/actions/setup-gradle@v4
+      - name: 安装正式包校验工具
+        run: |
+          if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
+          fi
+
+      - name: 编译播放器内核 aar
+        working-directory: media
+        run: |
+          tasks=$(sed -e 's/-release\.aar$//' -e 's/^/:/' -e 's/$/:assembleRelease/' ../TV/.github/media-modules.txt | tr '\n' ' ')
+          bash ./gradlew $tasks --stacktrace
+      - name: 复制 aar 到 app/libs
+        run: |
+          while read -r name; do
+            [ -z "$name" ] && continue
+            file=$(find media/libraries -path '*/outputs/aar/*' -name "$name" | head -n 1)
+            if [ -z "$file" ]; then echo "::error::找不到 $name"; exit 1; fi
+            cp "$file" TV/app/libs/
+          done < TV/.github/media-modules.txt
+      - name: 写入签名配置和 TMDB 密钥
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
+        run: |
+          # 没配 TMDB_KEY 也能编译，只是首页没有 TMDB 高清剧照（退回海报）
+          if [ -z "$TMDB_KEY" ]; then echo "::warning::没配置 TMDB_KEY Secret，这次编译的 App 首页不会显示 TMDB 高清剧照"; fi
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::还没配置签名密钥。请在仓库 Settings -> Secrets and variables -> Actions 添加 KEYSTORE_BASE64 / KEY_ALIAS / KEY_PASSWORD"
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          {
+            echo "sdk.dir=$ANDROID_HOME"
+            echo "storeFile=$RUNNER_TEMP/release.p12"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "storePassword=$KEY_PASSWORD"
+            echo "tmdbKey=$TMDB_KEY"
+          } > TV/local.properties
+      - name: Build a single 32/64-bit TV candidate
+        working-directory: TV
+        env:
+          TV_UPDATE_BASE: ${{ vars.KCZ_TV_UPDATE_BASE }}
+        run: |
+          TV_UPDATE_BASE=${TV_UPDATE_BASE:-http://8.137.148.214:8080/update}
+          [[ "$TV_UPDATE_BASE" =~ ^https?://[a-zA-Z0-9.-]+(:[0-9]+)?/update$ ]]
+          python3 - <<'PY'
+          from pathlib import Path
+          marker='    productFlavors {\n'
+          add='''        universal {
+                      dimension "abi"
+                      ndk { abiFilters "armeabi-v7a", "arm64-v8a" }
+                  }
+          '''
+          for path in [Path('app/build.gradle'),Path('chaquo/build.gradle')]:
+              old=path.read_text(); assert old.count(marker)==1
+              path.write_text(old.replace(marker,marker+add))
+          PY
+          sed -i -E 's/^org\.gradle\.jvmargs=-Xmx[0-9]+[mg]/org.gradle.jvmargs=-Xmx6g/' gradle.properties
+          bash ./gradlew :app:assembleLeanbackUniversalRelease "-PcustomUpdateJson=$TV_UPDATE_BASE" "-PcustomUpdateApk=$TV_UPDATE_BASE" --stacktrace
+      - name: Check original signer, package, version, TV launcher and both native payloads
+        run: |
+          mkdir out
+          find TV/app/build/outputs/apk -name 'leanback-universal.apk' -path '*/release/*' -exec cp {} out/ \;
+          apk=out/leanback-universal.apk
+          test -s "$apk"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/apksigner" verify --print-certs "$apk" > /tmp/tv-cert
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 099af9b7770219d2f0a5cf392b58b8709da92d27b429298d313e67451b741d22' /tmp/tv-cert
+          "$bt/aapt" dump badging "$apk" > /tmp/tv-meta
+          app_id=$(sed -n 's/^customAppId=//p' TV/gradle.properties | tr -d '\r ')
+          code=$(sed -n 's/^customVersionCode=//p' TV/gradle.properties | tr -d '\r ')
+          version=$(sed -n 's/^customVersionName=//p' TV/gradle.properties | tr -d '\r ')
+          [[ "$code" =~ ^[1-9][0-9]{0,9}$ && "$version" =~ ^[0-9]+(\.[0-9]+){2,3}$ ]]
+          grep -F "package: name='$app_id' versionCode='$code' versionName='$version'" /tmp/tv-meta
+          grep -F 'leanback-launchable-activity:' /tmp/tv-meta
+          python3 - "$apk" <<'PY'
+          import sys, zipfile
+          common='libavcodec libavdevice libavfilter libavformat libavif_android libavutil libc++_shared libchaquopy_java libcrypto_chaquopy libcrypto_python libffmpegJNI libjpa libmpeghJNI libmpv libpl_droidsonroids_gif libplayer libpython3.10 libquickjs-android-wrapper librtmp-jni libsqlite3_chaquopy libsqlite3_python libssl_chaquopy libssl_python libswresample libswscale libxl_stat libxl_thunder_sdk'.split()
+          required={abi:{f'{name}.so' for name in common} for abi in ['armeabi-v7a','arm64-v8a']}
+          required['armeabi-v7a']|={'libmitv.so','libp2p.so','libp3p.so'}
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              names=apk.namelist(); used={p.split('/')[1] for p in names if p.startswith('lib/') and p.endswith('.so')}; assert used==required.keys(),used
+              for abi,expect in required.items():
+                  libs={p.split('/')[-1]:p for p in names if p.startswith(f'lib/{abi}/') and p.endswith('.so')}
+                  assert expect<=libs.keys(),(abi,sorted(expect-libs.keys()))
+                  for path in libs.values():
+                      with apk.open(path) as src: header=src.read(20)
+                      assert header[:4]==b'\x7fELF' and header[5]==1 and (header[4],int.from_bytes(header[18:20],'little'))==({'armeabi-v7a':(1,40),'arm64-v8a':(2,183)}[abi]),path
+                  print(abi,len(libs),'native libraries verified')
+          PY
+          (cd out && sha256sum leanback-universal.apk | tee SHA256SUMS)
+          stat -c '%s bytes' "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kcz-tv-universal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 3

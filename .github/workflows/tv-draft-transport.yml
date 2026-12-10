@@ -1,0 +1,74 @@
+name: 下载仓库私有草稿验证
+on:
+  push:
+    branches: [ci/tv-draft-transport]
+    paths: ['.github/workflows/tv-draft-transport.yml']
+permissions: {}
+jobs:
+  draft-check:
+    if: github.ref == 'refs/heads/ci/tv-draft-transport'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Test temporary draft releases without publishing or touching OTA
+        env:
+          CNB: ${{ secrets.KCZ_CNB_RELEASE_TOKEN }}
+          GH: ${{ secrets.KCZ_GH_MIRROR_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import hashlib,http.client,json,os,re
+          from urllib.parse import urlsplit
+          tag='kcz-tv-ci-probe-'+os.environ['GITHUB_RUN_ID']+'-'+os.environ['GITHUB_RUN_ATTEMPT']
+          data=b'KCZ mirror draft transport check; no app or source files.'
+          asset='ci-transport-check.txt'
+          def call(host,method,path,want,token=None,body=None,raw=False):
+              if not path.startswith('/') or '\r' in path or '\n' in path:
+                  raise RuntimeError('Invalid HTTP request path')
+              h={'User-Agent':'KCZ-mirror-probe','Accept':'application/json'}
+              if token: h['Authorization']='Bearer '+os.environ[token]
+              if body is not None:
+                  if not raw: body=json.dumps(body).encode()
+                  h['Content-Type']='application/octet-stream' if raw else 'application/json'
+              c=http.client.HTTPSConnection(host,timeout=25)
+              try:
+                  c.request(method,path,body,h); r=c.getresponse(); buf=r.read(262145)
+                  if r.status not in want or len(buf)>262144:
+                      raise RuntimeError(f'{host} {method}: HTTP {r.status}')
+                  return json.loads(buf) if buf and not raw and method!='DELETE' and r.status not in (204,404) and r.getheader('Content-Type','').startswith('application/') else {}
+              finally: c.close()
+          for name,host,root,commit in [
+              ('GH','api.github.com','/repos/WangJunJiezzZ/kcz-apk-downloads/releases','5b6743c040cb4b5841eabb95390748e36d4d14a8'),
+              ('CNB','api.cnb.cool','/governzz/apk-downloads/-/releases','08ec475d631c132220f572e40d5cfe6cd4415646')]:
+              d=call(host,'POST',root,(201,),name,{'tag_name':tag,'target_commitish':commit,
+                  'name':'Temporary draft transport check','draft':True,'prerelease':True,'make_latest':'false'})
+              ident=str(d.get('id',''))
+              if d.get('draft') is not True or d.get('tag_name')!=tag or not re.fullmatch(r'[A-Za-z0-9_-]+',ident):
+                  raise RuntimeError(name+': unexpected release; refuse further writes')
+              path=root+'/'+ident
+              try:
+                  if name=='GH':
+                      call('uploads.github.com','POST',path+'/assets?name='+asset,(201,),name,data,raw=True)
+                      entries=call(host,'GET',path+'/assets',(200,),name)
+                      assert len(entries)==1 and entries[0]['name']==asset and entries[0]['size']==len(data)
+                      digest=entries[0].get('digest')
+                      if digest: assert digest=='sha256:'+hashlib.sha256(data).hexdigest()
+                      print('GitHub draft attachment verified')
+                  else:
+                      u=call(host,'POST',path+'/asset-upload-url',(201,),name,{'asset_name':asset,
+                         'overwrite':False,'size':len(data),'ttl':1})
+                      o=urlsplit(u['upload_url']); v=urlsplit(u['verify_url'])
+                      if (o.scheme!='https' or not o.hostname or o.netloc!=o.hostname or not o.query or o.fragment
+                          or not o.hostname.endswith(('.myqcloud.com','.cnb.cool'))):
+                          raise RuntimeError('CNB: upload hostname not in service allow-list')
+                      if ((v.scheme,v.netloc) not in (('', ''), ('https',host)) or v.fragment
+                          or not v.path.startswith(path+'/asset-upload-confirmation/') or '..' in v.path):
+                          raise RuntimeError('CNB: confirmation path mismatch')
+                      call(o.hostname,'PUT',o.path+'?'+o.query,(200,201,204),body=data,raw=True)
+                      call(host,'POST',v.path+('?' + v.query if v.query else ''),(200,204),name)
+                      updated=call(host,'GET',path,(200,),name)
+                      assert updated.get('draft') is True
+                      print('CNB draft attachment verified; upload host:',o.hostname)
+              finally:
+                  call(host,'DELETE',path,(200,204),name)
+                  print(name,'temporary draft deleted')
+          PY

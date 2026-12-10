@@ -68,7 +68,7 @@ jobs:
           echo "版本：$name ($code)"
 
       - name: 判断成都发布条件
-        if: github.ref == 'refs/heads/custom'
+        if: ${{ github.ref == 'refs/heads/custom' || (github.ref == 'refs/heads/test/mobile-ota-56110' && github.event_name == 'workflow_dispatch' && inputs.verify_chengdu && !inputs.publish) }}
         id: chengdu
         working-directory: TV
         env:

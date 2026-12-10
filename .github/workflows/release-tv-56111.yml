@@ -1,0 +1,108 @@
+name: 发布看锤子电视 5.6.1.11
+on:
+  push:
+    branches: [release/tv-56111]
+    paths: ['.github/workflows/release-tv-56111.yml']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: kcz-tv56111-mirror-publish
+  cancel-in-progress: false
+jobs:
+  mirrors:
+    if: github.ref == 'refs/heads/release/tv-56111'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48488640792
+          github-token: ${{ github.token }}
+          name: kcz-tv-universal-56111-validation
+          path: signed-build
+      - name: Publish the existing signed television APK to APK-only mirrors, then verify public downloads
+        env:
+          CNB: ${{ secrets.KCZ_CNB_RELEASE_TOKEN }}
+          GH: ${{ secrets.KCZ_GH_MIRROR_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, http.client, json, os, re
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          from urllib.request import build_opener, HTTPRedirectHandler, Request
+          APK=Path('signed-build/leanback-universal.apk')
+          SIZE=158370632
+          SHA='0eddb9ed3188b23cf915b4efb926e39b68847676a9dbc68ef636a609dab16103'
+          with APK.open('rb') as source:
+              assert APK.stat().st_size==SIZE and hashlib.file_digest(source,'sha256').hexdigest()==SHA
+          TAG='56111'
+          BODY='看锤子 5.6.1.11 电视 / 盒子通用版（32/64 位）。SHA-256: '+SHA
+          GH_API='api.github.com'; CNB_API='api.cnb.cool'
+          endpoints={
+              'GH': (GH_API,'/repos/WangJunJiezzZ/kcz-apk-downloads/releases','5b6743c040cb4b5841eabb95390748e36d4d14a8'),
+              'CNB': (CNB_API,'/governzz/apk-downloads/-/releases','08ec475d631c132220f572e40d5cfe6cd4415646')}
+          urls={
+              'CNB':'https://cnb.cool/governzz/apk-downloads/-/releases/download/56111/leanback-universal.apk',
+              'GH':'https://github.com/WangJunJiezzZ/kcz-apk-downloads/releases/download/56111/leanback-universal.apk'}
+          def api(host,method,path,status,token=None,obj=None,upload=False):
+              assert host in {GH_API,CNB_API,'uploads.github.com','asset.cnb.cool'}
+              assert path.startswith('/') and not any(ord(c)<32 for c in path)
+              if token: assert (token=='CNB' and host==CNB_API) or (token=='GH' and host in {GH_API,'uploads.github.com'})
+              headers={'User-Agent':'KCZ-TV-release','Accept':'application/json'}
+              if token: headers['Authorization']='Bearer '+os.environ[token]
+              conn=http.client.HTTPSConnection(host,timeout=100)
+              try:
+                  if upload:
+                      headers.update({'Content-Type':'application/octet-stream','Content-Length':str(SIZE)})
+                      with APK.open('rb') as f: conn.request(method,path,f,headers)
+                  else:
+                      if obj is not None: headers['Content-Type']='application/json'
+                      conn.request(method,path,json.dumps(obj).encode() if obj is not None else None,headers)
+                  r=conn.getresponse(); raw=r.read(262145)
+                  if r.status not in status or len(raw)>262144: raise RuntimeError(f'{host} {method}: HTTP {r.status}')
+                  return r.status,json.loads(raw) if raw and r.status!=404 and host!='asset.cnb.cool' and r.getheader('Content-Type','').startswith('application/') else {}
+              finally: conn.close()
+          def publish(provider):
+              host, root, commit=endpoints[provider]
+              rc,rel=api(host,'GET',root+'/tags/'+TAG,(200,404),provider)
+              if rc==404:
+                  _,rel=api(host,'POST',root,(201,),provider,{'tag_name':TAG,'target_commitish':commit,'name':'看锤子电视通用版 5.6.1.11','body':BODY,'draft':False,'prerelease':True,'make_latest':'false'})
+              rid=str(rel.get('id',''))
+              assert rel.get('body')==BODY and rel.get('tag_name')==TAG and rel.get('draft') is False and re.fullmatch(r'[A-Za-z0-9_-]+',rid)
+              path=root+'/'+rid
+              entries=rel.get('assets') or []
+              if entries:
+                  assert len(entries)==1 and entries[0]['name']==APK.name and entries[0]['size']==SIZE
+              elif provider=='GH':
+                  api('uploads.github.com','POST',path+'/assets?name='+APK.name,(201,),provider,upload=True)
+              else:
+                  _,u=api(host,'POST',path+'/asset-upload-url',(201,),provider,{'asset_name':APK.name,'overwrite':False,'size':SIZE,'ttl':0})
+                  o=urlsplit(u['upload_url']);v=urlsplit(u['verify_url'])
+                  assert o.scheme=='https' and o.netloc=='asset.cnb.cool' and not o.fragment and '..' not in o.path
+                  assert (v.scheme,v.netloc) in (('', ''),('https',CNB_API)) and not v.fragment and v.path.startswith(path+'/asset-upload-confirmation/') and '..' not in v.path
+                  api(o.hostname,'PUT',o.path+('?' +o.query if o.query else ''),(200,201,204),upload=True)
+                  api(host,'POST',v.path+('?' +v.query if v.query else ''),(200,204),provider)
+              print(provider,'uploaded APK-only release',flush=True)
+          hosts={'CNB':{'cnb.cool','asset.cnb.cool'},'GH':{'github.com','release-assets.githubusercontent.com','objects.githubusercontent.com'}}
+          def verify(provider):
+              class Redirect(HTTPRedirectHandler):
+                  def redirect_request(self,req,fp,code,msg,headers,newurl):
+                      u=urlsplit(newurl)
+                      if u.scheme!='https' or u.netloc not in hosts[provider]:raise ValueError('Unexpected download redirect')
+                      return super().redirect_request(req,fp,code,msg,headers,newurl)
+              browser=build_opener(Redirect())
+              with browser.open(Request(urls[provider],headers={'Range':'bytes=0-3','Accept-Encoding':'identity'}),timeout=35) as f:
+                  assert f.status==206 and f.headers['Content-Range']==f'bytes 0-3/{SIZE}' and f.read(5)==b'PK\x03\x04'
+              n=0;h=hashlib.sha256()
+              with browser.open(Request(urls[provider],headers={'Accept-Encoding':'identity'}),timeout=45) as f:
+                  assert f.status==200
+                  while chunk:=f.read(1024*1024):
+                      n+=len(chunk);h.update(chunk)
+                      assert n<=SIZE
+              assert n==SIZE and h.hexdigest()==SHA
+              print(provider,'PUBLIC RANGE AND FULL SHA-256 PASS',n,flush=True)
+          for provider in ('CNB','GH'):publish(provider)
+          with ThreadPoolExecutor(2) as pool: list(pool.map(verify,('CNB','GH')))
+          PY
